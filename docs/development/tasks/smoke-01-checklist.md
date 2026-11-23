@@ -17,4 +17,11 @@
 
 ## Completion report
 
-Pending worker dispatch. Worker records identity, requested versus actual model exposure, starting commit/branch/worktree, files changed, exact checks/results/limitations, and handoff. Own final commit SHA belongs in the returned report/Manager evidence to avoid self-referential commit content.
+- Execution identity: `/root/quality_smoke_worker`, Quality documentation worker. Active inherited instructions include Default mode; documentation edits are authorized by AP-005.
+- Requested capability: Lightweight. Actual execution uses the supported full-history inherited model fallback; the exact runtime model identifier and cost are not exposed. No model-tier switch or savings is claimed.
+- Starting worktree: `/workspace/day-smoke-worker`; branch `docs/persist-smoke-01`; setup/parent commit `92385234d2de670514cd4a8db33ef36d511a4d71`. Main is a separate worktree at `/workspace/Day`.
+- Files changed: new `docs/development/session-entry-checklist.md` and only this Completion report section. No other file edits, main checkout, remote operations, or shared-state edits performed by the worker.
+- Output: a 12-line checklist with six ordered entry steps, six required navigation targets, and an exit/handoff reminder summarizing existing policy.
+- Checks PASS: own branch and setup HEAD verified; checklist has 12 lines, exactly six ordered steps, and six resolving relative links; changed-file allowlist matches exactly two paths; `git diff --check` passes; frozen OpenAPI SHA-256 unchanged. Main HEAD remained at the setup commit and its worktree was clean during worker verification. Staged allowlist is verified immediately before the single documentation commit.
+- Limitations: documentation-only exercise; no application, provider, CI, model-cost, or remote-persistence behavior verified. The separately documented remote-access blocker is unchanged.
+- Handoff: return the single worker commit SHA to Manager for a distinct independent review before integration. No self-acceptance or Phase 2B authorization.
