@@ -44,7 +44,7 @@ No worker grants human approvals. Manager records evidence and changes status on
 | D-026 | Approved | Phase 2A logical roles, task contracts, risk reviews, session memory, and approval gates | AP-001/AP-002; Manager; operational evidence must distinguish intended system from tested scope. |
 | D-027 | Approved | Annotate/defer outdated contracts; Phase 2B proposed as build/test foundation only | AP-003; Manager; frozen OpenAPI, no Phase 2B authority. |
 | D-028 | Approved | Completed Phase 2A engineering foundation is human-accepted | AP-004; Manager; accepts eight-role governance/protocol/review/routing/register/session state. Historical independent evidence remains distinct from human acceptance; product proposals stay unresolved. |
-| D-029 | Approved | Repository persistence and one documentation-only orchestration verification | AP-005; Manager; private target supplied as `adityacheruku/DAY`, complete accepted baseline protected, isolated worker and independent reviewer evidence required. Current access/visibility are operational checks, not presumed approvals or successful publication. |
+| D-029 | Approved | Repository persistence and one documentation-only orchestration verification | AP-005; Manager; private target supplied as `adityacheruku/DAY`, complete accepted baseline protected, isolated worker and independent reviewer evidence required. Private visibility/read-write access were verified after the user updated access; baseline/tag and reviewed smoke commit were pushed/read back. See [actual evidence](../development/reviews/persistence-and-smoke.md). This verifies only the bounded documentation exercise, not model switching or feature orchestration. |
 
 ## Specific supersessions and conflict resolution
 

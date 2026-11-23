@@ -15,4 +15,6 @@
 
 ## Completion report
 
-In progress. All 49 original files backed up with full hashes before mutation. GitHub connector and network-enabled CLI authenticate as `adityacheruku`. Repository lookup returned not found/inaccessible; creation failed with GitHub integration permission denial. User action requested; no remote created or push claimed.
+Complete. All 49 accepted files were backed up/hashed and committed exactly at `6f8dc8793b2a063c70ffe449308f5be7cc8726cc`; annotated tag `phase-2a-accepted` preserves that baseline. GitHub creation was denied to the integration; the user supplied DAY and updated app access. Fresh connector/CLI/Git checks confirmed a private empty repository with permission before non-force publication. Main/tag pushes and remote ref readback succeeded. A fresh remote bare clone verified all 49 baseline blobs against pre-mutation hashes; Git fsck passed. No existing Day file or remote history was overwritten.
+
+Distinct reviewer `/root/independent_foundation_review` verified baseline bytes, setup scope and smoke integration eligibility, without edits or network checks. Manager performed the actual network/content verification. Frozen contract unchanged; no Phase 2B, application, provider or infrastructure work. See [actual evidence](../reviews/persistence-and-smoke.md). State: done; final evidence/state records are committed separately after the verified baseline and smoke checkpoints.

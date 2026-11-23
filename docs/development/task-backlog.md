@@ -18,9 +18,9 @@ States: `draft → ready → in_progress → in_review → integrated → done`;
 
 | Task | Responsibility / owner | State | Dependencies / completion evidence |
 | --- | --- | --- | --- |
-| DAY-PERSIST-01 | Exact baseline, private remote and Git persistence; Manager/Infrastructure | blocked | Local 49-file baseline committed and byte-verified; supplied remote returns API 404/Git 403, access action pending; [contract](tasks/persist-01-repository.md) |
-| DAY-SMOKE-01 | One minimal session-entry checklist; Quality documentation worker | ready | AP-005, setup commit and isolated worktree; [contract](tasks/smoke-01-checklist.md); no feature code |
-| DAY-SMOKE-REVIEW-01 | Separate review of actual worker change/evidence; Independent Reviewer | draft | Worker commit and scoped checks; [review contract](tasks/smoke-01-review.md) |
+| DAY-PERSIST-01 | Exact baseline, private remote and Git persistence; Manager/Infrastructure | done | Private remote verified after user updated access; baseline/tag pushed and fresh-clone byte-verified; [contract](tasks/persist-01-repository.md), [evidence](reviews/persistence-and-smoke.md) |
+| DAY-SMOKE-01 | One minimal session-entry checklist; Quality documentation worker | done | Actual one-commit/two-path isolated change, independent acceptance, fast-forward integration and push; [contract](tasks/smoke-01-checklist.md) |
+| DAY-SMOKE-REVIEW-01 | Separate review of actual worker change/evidence; Independent Reviewer | done | Distinct read-only review verified actual diff/allowlist/isolation/baseline, no actionable findings; [review contract](tasks/smoke-01-review.md) |
 
 ## Phase 2B — proposed build/test foundation, NOT authorized
 

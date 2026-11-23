@@ -2,7 +2,7 @@
 
 Day is a planned native Android movie companion app. A host creates a plan for a movie, theatre, date, time, and number of companions. Other people discover plans, request to join, and coordinate an approved visit.
 
-**Phase 2A: complete and human-accepted; repository persistence/orchestration verification only is now authorized.** Phase 1 architecture remains a historical proposal except for explicitly approved or superseded requirements in the [decision register](docs/governance/decision-register.md). No application source, screens, build scaffolding, migrations, live providers, CI configuration or deployments are included. Phase 2B is not authorized.
+**Phase 2A is complete and human-accepted. The separately authorized repository persistence/documentation smoke verification is complete and awaiting review.** Phase 1 architecture remains a historical proposal except for explicitly approved or superseded requirements in the [decision register](docs/governance/decision-register.md). No application source, screens, build scaffolding, migrations, live providers, CI configuration or deployments are included. Phase 2B is not authorized.
 
 ## Technology direction
 
@@ -33,4 +33,4 @@ Specifications do not assert that anything is built, runtime-tested, or provisio
 
 ## Repository boundaries
 
-The project contains documentation and a frozen declarative API contract. Future Android/backend/infrastructure layouts remain specifications only. Files are saved locally at `/workspace/Day` and the exact accepted 49-file baseline is committed locally. The supplied GitHub target currently denies access; private visibility, remote publication and durability remain unverified. No managed-environment rename is claimed. See [AGENTS.md](AGENTS.md) for work constraints.
+The project contains documentation and a frozen declarative API contract. Future Android/backend/infrastructure layouts remain specifications only. Files are saved locally at `/workspace/Day` and the exact accepted 49-file baseline is committed locally. Private [GitHub persistence](https://github.com/adityacheruku/DAY) and the accepted baseline tag were verified after the user updated access. The [session-entry checklist](docs/development/session-entry-checklist.md) is the reviewed smoke-test output. Remote publication is evidence from current checks, not a guarantee of future retention. No managed-environment rename is claimed. See [AGENTS.md](AGENTS.md) for work constraints.

@@ -25,3 +25,7 @@
 - Checks PASS: own branch and setup HEAD verified; checklist has 12 lines, exactly six ordered steps, and six resolving relative links; changed-file allowlist matches exactly two paths; `git diff --check` passes; frozen OpenAPI SHA-256 unchanged. Main HEAD remained at the setup commit and its worktree was clean during worker verification. Staged allowlist is verified immediately before the single documentation commit.
 - Limitations: documentation-only exercise; no application, provider, CI, model-cost, or remote-persistence behavior verified. The separately documented remote-access blocker is unchanged.
 - Handoff: return the single worker commit SHA to Manager for a distinct independent review before integration. No self-acceptance or Phase 2B authorization.
+
+## Manager integration and closure
+
+Distinct reviewer `/root/independent_foundation_review` accepted actual worker commit `e1b475b0e0a9ca7be537710a6c021c1ed962560c` without actionable findings. Manager fast-forward integrated it after review and pushed/read back remote main at that checkpoint. Worker report above remains the actual pre-integration report; requested Lightweight capability used inherited-model fallback, not verified tier switching. State: done. See [persistence/smoke evidence](../reviews/persistence-and-smoke.md).

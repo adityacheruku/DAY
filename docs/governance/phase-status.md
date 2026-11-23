@@ -1,6 +1,6 @@
 # Current phase status
 
-As of 2026-11-23, **Phase 2A is complete and human-accepted** under AP-004. Current work is **repository persistence and one documentation-only orchestration verification**, AP-005. Phase 1 product proposals were not approved in bulk. **Phase 2B is not authorized or started.**
+As of 2026-11-23, **Phase 2A is complete and human-accepted** under AP-004. The authorized **repository persistence and documentation-only orchestration verification**, AP-005, has completed and is awaiting human review of its evidence. Phase 1 product proposals were not approved in bulk. **Phase 2B is not authorized or started.**
 
 This file owns current authorization, blockers, next actions, and execution evidence. [Decision register](decision-register.md) owns decision status; [backlog](../development/task-backlog.md) owns task status. Manager updates these references at session exit.
 
@@ -8,8 +8,8 @@ This file owns current authorization, blockers, next actions, and execution evid
 
 - Project: `/workspace/Day`; 24 Phase 1 files were present at baseline. Managed environment status reports connected/running, matching the selected environment.
 - Managed environment rename was requested. No rename capability is available through the exposed tools; no rename or hostname change was made. This does not block local documentation work.
-- The original Phase 2A check found no Git repository. AP-005 now authorizes persistence: local Git initialized on main; baseline commit `6f8dc8793b2a063c70ffe449308f5be7cc8726cc` exactly preserves all 49 accepted files. Git fsck and committed-byte comparison passed. Supplied GitHub target is `https://github.com/adityacheruku/DAY.git`; metadata returns 404 and authenticated Git read returns 403. Private visibility/write access and remote persistence remain unverified; user app-access action is pending.
-- Files are saved/read back in this workspace. This is local cross-session project memory where the workspace persists, not a guarantee of backup, remote durability, or retention.
+- The original Phase 2A check found no Git repository. AP-005 now authorizes persistence: local Git initialized on main; baseline commit `6f8dc8793b2a063c70ffe449308f5be7cc8726cc` exactly preserves all 49 accepted files. Git fsck and committed-byte comparison passed. The user supplied `https://github.com/adityacheruku/DAY.git` and updated app access after initial API 404/Git 403 failures. Fresh connector/CLI checks confirmed private visibility, empty initial contents and read/write permission. Non-force main/tag pushes succeeded; remote refs were read back. A fresh bare clone verified all 49 baseline file bytes and Git integrity. No existing remote history was overwritten.
+- Local files and verified private GitHub commits now provide project persistence. Baseline tag `phase-2a-accepted` peels to `6f8dc8793b2a063c70ffe449308f5be7cc8726cc`. Remote publication was actually verified; this is not a guarantee of future provider retention or backup. Check current refs/access on each session.
 - Baseline manifest: [validation record](../development/reviews/2a-validation.md). Frozen OpenAPI SHA-256: `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`.
 
 ## Current execution
@@ -22,13 +22,23 @@ This file owns current authorization, blockers, next actions, and execution evid
 | `/root/identity_reconciliation` | Read-only Identity specialist | Supplied conflict findings and independently reviewed completed documents; accepted for human review, no actionable blockers; no file edits. |
 | `/root/independent_foundation_review` | Read-only architecture/governance reviewer | Reviewed proposed plan, then actual completed documents and independently reran checks; accepted for human review, no actionable findings; no file edits. |
 
-Roles are logical, not a persistent scheduler. Historical Phase 2A evidence supports a requested Moderate dispatch for read-only handbook advice, actual scoped Identity documentation edits, Manager integration, and separate completed-document specialist/architecture reviews. See [review record](../development/reviews/2a-independent-review.md) and [validation](../development/reviews/2a-validation.md). Actual runtime model switching, application-worker orchestration, automatic routing, measured cost savings, CI, or runtime behavior have not been verified. A new isolated-worktree documentation smoke test is authorized and in progress; actual evidence will be in [persistence and smoke record](../development/reviews/persistence-and-smoke.md).
+Roles are logical, not a persistent scheduler. Historical Phase 2A evidence supports a requested Moderate dispatch for read-only handbook advice, actual scoped Identity documentation edits, Manager integration, and separate completed-document specialist/architecture reviews. See [review record](../development/reviews/2a-independent-review.md) and [validation](../development/reviews/2a-validation.md). Actual runtime model switching, application-worker orchestration, automatic routing, measured cost savings, CI, or runtime behavior have not been verified. A real isolated-worktree documentation smoke test completed: worker commit `e1b475b0e0a9ca7be537710a6c021c1ed962560c` was independently reviewed, fast-forward integrated and pushed. Actual [persistence and smoke evidence](../development/reviews/persistence-and-smoke.md) distinguishes this limited result from unverified feature/model/scheduler behavior.
 
 ## Blockers and next actions
 
 - D-020/D-021/D-022: unresolved eligibility/public-age/identity contracts block dependent product implementation; not unrelated future build scaffolding.
 - Phase 1 domain proposals D-007–D-014 and other open choices remain unapproved.
-- Human Phase 2A acceptance is recorded at AP-004. AP-005 permits only repository persistence and one documentation smoke test; no product-blocker resolution or feature work. Remote visibility/access is currently blocked pending the requested GitHub app-access action.
-- Current next action: finish isolated documentation worker/reviewer verification, verify actual GitHub permissions/private target if access is granted, persist complete documentation, record exact results and stop.
+- Human Phase 2A acceptance is recorded at AP-004. AP-005 permits only repository persistence and one documentation smoke test; no product-blocker resolution or feature work. GitHub access blocker was resolved by the user; private baseline and reviewed smoke output have been published and read back.
+- Current next action: human review of persistence/smoke evidence and explicit selection/authorization of any Phase 2B foundation tasks. No active execution tasks remain; do not begin a proposed task automatically.
 - Proposed next order after separate Phase 2B authorization: bounded domain/identity decision proposals and independently progressing toolchain/build scaffolds, then disposable DB/CI/quality harnesses and integration review. Approval of this handoff alone is not that authorization.
 - Next session: read AGENTS, this file, register, backlog, recent changes/manifests and pending approvals. Do not treat a completed Phase 2A handoff as permission for Phase 2B.
+
+## Post-acceptance smoke execution
+
+| Identity | Actual responsibility and result |
+| --- | --- |
+| `/root` | Manager: preserved baseline, authored task/authority records, allocated worktree, inspected evidence, integrated only after review, pushed and verified private refs/content |
+| `/root/quality_smoke_worker` | Quality documentation worker: inherited-model fallback for requested Lightweight capability; one actual commit in isolated worktree, exactly two assigned paths, clean worktrees, no main/shared-state writes |
+| `/root/independent_foundation_review` | Distinct read-only reviewer: requested Moderate, inherited exact model undisclosed; independently verified commit/allowlist/links/isolation/baseline/checksum, accepted integration without actionable findings |
+
+Source isolation is verified Git working-tree/branch separation and observed path boundaries, not a claim that role instructions form an OS security sandbox. The worker branch/worktree is preserved as evidence; no unrequested remote worker branch was published. Exact runtime model IDs/costs remain undisclosed.
