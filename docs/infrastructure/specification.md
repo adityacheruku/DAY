@@ -24,7 +24,7 @@ Provider selection is open. The topology is a retained Phase 1 proposal and omit
 
 | Tier | API | PostgreSQL | Purpose |
 | --- | --- | --- | --- |
-| Local, future only | One process/container | Disposable PostgreSQL 17, synthetic data | Developer verification only after explicit Phase 2B authorization |
+| Local, future only | One process/container | Disposable PostgreSQL 17 with the patch and image from the [B06 toolchain baseline](../development/toolchain-baseline.md), synthetic data | Developer verification only after explicit Phase 2B authorization |
 | Staging | One instance, 1 vCPU / 1 GiB | Managed 1–2 vCPU / 2–4 GiB, ≥20 GiB | Contract, restore, and load rehearsal |
 | Production proposal | Two instances across failure zones, 1 vCPU / 1 GiB each; max 4 | HA managed 2 vCPU / 8 GiB, ≥50 GiB | Initial stated load envelope |
 
