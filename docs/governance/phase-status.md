@@ -1,6 +1,6 @@
 # Current phase status
 
-As of 2026-11-23, **Phase 2A is complete and human-accepted** under AP-004. The authorized **repository persistence and documentation-only orchestration verification**, AP-005, has completed and is awaiting human review of its evidence. Phase 1 product proposals were not approved in bulk. **Phase 2B is not authorized or started.**
+Phase 2A is human-accepted under AP-004. The user accepted repository persistence and the orchestration smoke test, then authorized **Phase 2B B06 only** under AP-006. B06 toolchain research and documentation are in progress. Build scaffolding requires separate authorization.
 
 This file owns current authorization, blockers, next actions, and execution evidence. [Decision register](decision-register.md) owns decision status; [backlog](../development/task-backlog.md) owns task status. Manager updates these references at session exit.
 
@@ -29,7 +29,7 @@ Roles are logical, not a persistent scheduler. Historical Phase 2A evidence supp
 - D-020/D-021/D-022: unresolved eligibility/public-age/identity contracts block dependent product implementation; not unrelated future build scaffolding.
 - Phase 1 domain proposals D-007–D-014 and other open choices remain unapproved.
 - Human Phase 2A acceptance is recorded at AP-004. AP-005 permits only repository persistence and one documentation smoke test; no product-blocker resolution or feature work. GitHub access blocker was resolved by the user; private baseline and reviewed smoke output have been published and read back.
-- Current next action: human review of persistence/smoke evidence and explicit selection/authorization of any Phase 2B foundation tasks. No active execution tasks remain; do not begin a proposed task automatically.
+- Current next action: integrate and independently review B06 and publish the documentation. The remaining foundation and product tasks require separate authorization.
 - Proposed next order after separate Phase 2B authorization: bounded domain/identity decision proposals and independently progressing toolchain/build scaffolds, then disposable DB/CI/quality harnesses and integration review. Approval of this handoff alone is not that authorization.
 - Next session: read AGENTS, this file, register, backlog, recent changes/manifests and pending approvals. Do not treat a completed Phase 2A handoff as permission for Phase 2B.
 
