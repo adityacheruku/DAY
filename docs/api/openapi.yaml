@@ -1,0 +1,1308 @@
+# Declarative Phase 1 design; not an API implementation.
+openapi: 3.1.0
+info:
+  title: Day API
+  version: 1.0.0-design
+  description: Phase 1 proposed API contract only. No server is implemented or deployed. Planned Google sign-in;
+    no facial recognition, face verification, or biometric onboarding. See conventions.md for pagination, authorization,
+    concurrency, and error semantics.
+servers:
+- url: https://api.day.example/v1
+  description: Reserved example hostname; no deployment.
+security:
+- DayBearer: []
+tags:
+- name: Identity
+- name: Profiles
+- name: Catalog
+- name: Plans
+- name: Participation
+- name: Coordination
+paths:
+  /auth/challenges:
+    post:
+      operationId: createAuthChallenge
+      tags:
+      - Identity
+      summary: Create a one-use Google sign-in nonce
+      description: Expires after five minutes. No request body. Rate limited by IP. Nonce is bound to the Google
+        ID token submitted at exchange.
+      security: []
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthChallenge'
+        default:
+          $ref: '#/components/responses/Problem'
+  /auth/google:
+    post:
+      operationId: exchangeGoogleToken
+      tags:
+      - Identity
+      summary: Exchange a verified Google ID token for a Day session
+      description: Planned Google sign-in. Atomically consumes challenge, resolves issuer/subject, and opens session.
+        Invalid token/challenge is 401. Do not retry automatically after an ambiguous response; obtain a fresh challenge.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleExchange'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        default:
+          $ref: '#/components/responses/Problem'
+  /auth/refresh:
+    post:
+      operationId: rotateRefreshToken
+      tags:
+      - Identity
+      summary: Rotate a Day refresh credential
+      description: Single-use rotation; expires after at most seven days within a 30-day absolute session. Reuse
+        revokes the session family and returns 401. No automatic retries.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshInput'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenPair'
+        default:
+          $ref: '#/components/responses/Problem'
+  /auth/logout:
+    post:
+      operationId: logoutSession
+      tags:
+      - Identity
+      summary: Revoke the current Day session
+      description: Requires a currently valid access token; no body. Repeated calls with a revoked token return
+        401. Client always clears local credentials.
+      responses:
+        '204':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        default:
+          $ref: '#/components/responses/Problem'
+  /me:
+    get:
+      operationId: getMyProfile
+      tags:
+      - Profiles
+      summary: Read the current profile
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        default:
+          $ref: '#/components/responses/Problem'
+    patch:
+      operationId: updateMyProfile
+      tags:
+      - Profiles
+      summary: Update the current display name
+      description: Last committed write wins. No email, image, or identity-link changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfilePatch'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        default:
+          $ref: '#/components/responses/Problem'
+  /movies:
+    get:
+      operationId: listMovies
+      tags:
+      - Catalog
+      summary: Search active movies
+      parameters:
+      - name: q
+        in: query
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description: Case-insensitive title substring; omitted means all active movies.
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoviePage'
+        default:
+          $ref: '#/components/responses/Problem'
+  /theatres:
+    get:
+      operationId: listTheatres
+      tags:
+      - Catalog
+      summary: Search active theatres
+      parameters:
+      - name: q
+        in: query
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description: Case-insensitive name substring.
+      - name: city
+        in: query
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description: Case-insensitive exact city.
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TheatrePage'
+        default:
+          $ref: '#/components/responses/Problem'
+  /plans:
+    get:
+      operationId: discoverPlans
+      tags:
+      - Plans
+      summary: Discover upcoming active plans
+      description: Includes the actor's own plans. Full plans remain visible unless filtered. Sort starts_at/id
+        ascending. Response contains no meetup note or participant identities.
+      parameters:
+      - name: movie_id
+        in: query
+        schema:
+          type: string
+          format: uuid
+      - name: theatre_id
+        in: query
+        schema:
+          type: string
+          format: uuid
+      - name: local_date
+        in: query
+        schema:
+          type: string
+          format: date
+        description: Calendar date evaluated in each theatre timezone, never device timezone.
+      - name: available_only
+        in: query
+        schema:
+          type: boolean
+          default: false
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanPage'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: createPlan
+      tags:
+      - Plans
+      summary: Create a movie meetup plan
+      description: Host derives from session. Future start instant and active catalog IDs required. Capacity excludes
+        host. No screening availability verification. Invalid IDs are 404; inactive catalog is 409.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanCreate'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Idempotency-Replayed:
+              $ref: '#/components/headers/Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberPlanDetail'
+        default:
+          $ref: '#/components/responses/Problem'
+  /plans/{plan_id}:
+    parameters:
+    - $ref: '#/components/parameters/PlanId'
+    get:
+      operationId: getPlan
+      tags:
+      - Plans
+      summary: Read the actor-appropriate plan projection
+      description: Host/approved guests receive member visibility; others public visibility and only their own request,
+        if any. Cancelled/past plans remain readable under the same policy.
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanDetail'
+        default:
+          $ref: '#/components/responses/Problem'
+    patch:
+      operationId: updatePlan
+      tags:
+      - Plans
+      summary: Host updates capacity or private meetup note
+      description: Upcoming active plans only. Movie, theatre, starts_at, and host are immutable. New capacity cannot
+        be below approved count. Increment version atomically.
+      parameters:
+      - $ref: '#/components/parameters/PlanVersion'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanPatch'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberPlanDetail'
+        default:
+          $ref: '#/components/responses/Problem'
+  /plans/{plan_id}/cancel:
+    parameters:
+    - $ref: '#/components/parameters/PlanId'
+    post:
+      operationId: cancelPlan
+      tags:
+      - Plans
+      summary: Host cancels an upcoming active plan
+      description: No body. Retains historical requests/messages; makes plan read-only. Stale retry returns 412;
+        read the plan to confirm the prior result.
+      parameters:
+      - $ref: '#/components/parameters/PlanVersion'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberPlanDetail'
+        default:
+          $ref: '#/components/responses/Problem'
+  /me/plans:
+    get:
+      operationId: listMyPlans
+      tags:
+      - Plans
+      summary: List hosted or currently approved plans
+      description: Includes past/cancelled plans unless status is filtered. Companion means currently approved;
+        pending/declined/withdrawn plans are in /me/join-requests. Summaries only; no notes or guest identities.
+      parameters:
+      - name: role
+        in: query
+        schema:
+          type: string
+          enum:
+          - all
+          - host
+          - companion
+          default: all
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - upcoming
+          - past
+          - cancelled
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlanPage'
+        default:
+          $ref: '#/components/responses/Problem'
+  /plans/{plan_id}/join-requests:
+    parameters:
+    - $ref: '#/components/parameters/PlanId'
+    get:
+      operationId: listPlanRequests
+      tags:
+      - Participation
+      summary: Host lists requests for a plan
+      description: Host only, otherwise private-resource 404. Includes historical states on cancelled/past plans.
+        Sort created_at/id descending.
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - pending
+          - approved
+          - declined
+          - withdrawn
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestPage'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: createJoinRequest
+      tags:
+      - Participation
+      summary: Request one companion place
+      description: No body. Non-host only; upcoming active plan with current space required. Creates pending request,
+        not a reservation. One lifetime request per guest/plan. A fresh key for an existing request returns 409
+        REQUEST_EXISTS.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Idempotency-Replayed:
+              $ref: '#/components/headers/Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinRequest'
+        default:
+          $ref: '#/components/responses/Problem'
+  /me/join-requests:
+    get:
+      operationId: listMyRequests
+      tags:
+      - Participation
+      summary: Read the current user's request history
+      parameters:
+      - name: status
+        in: query
+        schema:
+          type: string
+          enum:
+          - pending
+          - approved
+          - declined
+          - withdrawn
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestPage'
+        default:
+          $ref: '#/components/responses/Problem'
+  /join-requests/{request_id}/decision:
+    parameters:
+    - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: decideJoinRequest
+      tags:
+      - Participation
+      summary: Host approves or declines a pending request
+      description: Plan locked before request. Approval rechecks capacity and database time. Same already-applied
+        decision returns current matching state without mutation; contradictory terminal states return 409. Unauthorized
+        actor receives 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionInput'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinRequest'
+        default:
+          $ref: '#/components/responses/Problem'
+  /join-requests/{request_id}/withdraw:
+    parameters:
+    - $ref: '#/components/parameters/RequestId'
+    post:
+      operationId: withdrawJoinRequest
+      tags:
+      - Participation
+      summary: Requester withdraws a pending or approved request
+      description: No body. New transitions require upcoming active plan. Releases approved place and private membership
+        atomically. Repeating an existing withdrawal returns 200; cannot reopen. Unauthorized actor receives 404.
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinRequest'
+        default:
+          $ref: '#/components/responses/Problem'
+  /plans/{plan_id}/messages:
+    parameters:
+    - $ref: '#/components/parameters/PlanId'
+    get:
+      operationId: listPlanMessages
+      tags:
+      - Coordination
+      summary: Members read plan discussion
+      description: Host and currently approved guests only; otherwise 404. Ascending per-plan sequence. next_cursor
+        advances even for an empty poll. Read-only history remains available after cancellation/start. See conventions.md
+        for lock-bound read boundary semantics.
+      parameters:
+      - name: after
+        in: query
+        schema:
+          type: string
+          maxLength: 2048
+        description: Signed high-water cursor returned as next_cursor; omit to read from oldest retained message.
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessagePage'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: createPlanMessage
+      tags:
+      - Coordination
+      summary: Member appends a plain-text discussion message
+      description: Host or approved guest; upcoming active plan only. Rechecks membership while holding plan lock.
+        Private-resource 404 for nonmembers; 409 for closed plan. No HTML, media, editing, or notifications.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageCreate'
+      responses:
+        '201':
+          description: Successful response.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Idempotency-Replayed:
+              $ref: '#/components/headers/Replayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        default:
+          $ref: '#/components/responses/Problem'
+components:
+  securitySchemes:
+    DayBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Day access token, not a Google ID/access token. Session and user status are checked server-side.
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+        maxLength: 2048
+      description: Opaque signed cursor bound to actor/filters, valid 24 hours.
+    PlanId:
+      name: plan_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RequestId:
+      name: request_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Required for creation. Same operation/path/payload replays for 24 hours; conflicts return 409.
+    PlanVersion:
+      name: If-Plan-Version
+      in: header
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      description: Last observed plan.version. Missing returns 428; stale returns 412. This is not an HTTP ETag.
+  headers:
+    RequestId:
+      description: Server-generated correlation ID.
+      schema:
+        type: string
+        format: uuid
+    NoStore:
+      description: Authenticated and credential responses are not cached by HTTP intermediaries.
+      schema:
+        type: string
+        const: no-store
+    Replayed:
+      description: Present and true when a stored successful creation result was replayed.
+      schema:
+        type: boolean
+    RetryAfter:
+      description: Delay in whole seconds for 429/temporary 503 responses.
+      schema:
+        type: integer
+        minimum: 1
+  responses:
+    Problem:
+      description: 'Problem response. Applicable status codes: 400, 401, 403, 404, 409, 412, 413, 422, 428, 429,
+        503, or unexpected 500. See conventions.md for operation-specific rules. Private-resource existence may
+        be concealed as 404.'
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Problem:
+      type: object
+      properties:
+        type:
+          type: string
+          format: uri
+          example: urn:day:problem:plan-full
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+          description: Stable machine-readable code; see conventions.md.
+        detail:
+          type: string
+        request_id:
+          type: string
+          format: uuid
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+            required:
+            - field
+            - code
+      required:
+      - type
+      - title
+      - status
+      - code
+      - detail
+      - request_id
+    UserSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+      required:
+      - id
+      - display_name
+    Profile:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        created_at:
+          type: string
+          format: date-time
+          description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+      required:
+      - id
+      - display_name
+      - created_at
+    ProfilePatch:
+      type: object
+      properties:
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+      required:
+      - display_name
+      additionalProperties: false
+    AuthChallenge:
+      type: object
+      properties:
+        challenge_id:
+          type: string
+          format: uuid
+        nonce:
+          type: string
+          minLength: 32
+          maxLength: 256
+        expires_at:
+          type: string
+          format: date-time
+          description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+      required:
+      - challenge_id
+      - nonce
+      - expires_at
+    GoogleExchange:
+      type: object
+      properties:
+        challenge_id:
+          type: string
+          format: uuid
+        id_token:
+          type: string
+          minLength: 1
+          maxLength: 16384
+          writeOnly: true
+      required:
+      - challenge_id
+      - id_token
+      additionalProperties: false
+    RefreshInput:
+      type: object
+      properties:
+        refresh_token:
+          type: string
+          minLength: 32
+          maxLength: 512
+          writeOnly: true
+      required:
+      - refresh_token
+      additionalProperties: false
+    TokenPair:
+      type: object
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          enum:
+          - Bearer
+        expires_in:
+          type: integer
+          const: 900
+        refresh_token:
+          type: string
+        refresh_expires_at:
+          type: string
+          format: date-time
+          description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+        session_expires_at:
+          type: string
+          format: date-time
+          description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+        user:
+          $ref: '#/components/schemas/Profile'
+      required:
+      - access_token
+      - token_type
+      - expires_in
+      - refresh_token
+      - refresh_expires_at
+      - session_expires_at
+      - user
+    Movie:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        release_year:
+          anyOf:
+          - type: integer
+            minimum: 1888
+            maximum: 2200
+          - type: 'null'
+        runtime_minutes:
+          anyOf:
+          - type: integer
+            minimum: 1
+            maximum: 600
+          - type: 'null'
+        is_active:
+          type: boolean
+      required:
+      - id
+      - title
+      - release_year
+      - runtime_minutes
+      - is_active
+    Theatre:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        address:
+          type: string
+          minLength: 1
+          maxLength: 500
+        city:
+          type: string
+          minLength: 1
+          maxLength: 120
+        country_code:
+          type: string
+          pattern: ^[A-Z]{2}$
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 64
+          example: Asia/Kolkata
+        is_active:
+          type: boolean
+      required:
+      - id
+      - name
+      - address
+      - city
+      - country_code
+      - timezone
+      - is_active
+    JoinRequest:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          format: uuid
+        requester:
+          $ref: '#/components/schemas/UserSummary'
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - declined
+          - withdrawn
+        decided_at:
+          anyOf:
+          - type: string
+            format: date-time
+            description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+          - type: 'null'
+        withdrawn_at:
+          anyOf:
+          - type: string
+            format: date-time
+            description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+          - type: 'null'
+        created_at:
+          type: string
+          format: date-time
+          description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+        updated_at:
+          type: string
+          format: date-time
+          description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+      required:
+      - id
+      - plan_id
+      - requester
+      - status
+      - decided_at
+      - withdrawn_at
+      - created_at
+      - updated_at
+    PlanSummary:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        host:
+          $ref: '#/components/schemas/UserSummary'
+        movie:
+          $ref: '#/components/schemas/Movie'
+        theatre:
+          $ref: '#/components/schemas/Theatre'
+        starts_at:
+          type: string
+          format: date-time
+          description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+        local_date:
+          type: string
+          format: date
+          description: Date in theatre.timezone.
+        local_time:
+          type: string
+          pattern: ^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$
+          description: Clock time in theatre.timezone; starts_at resolves offset ambiguity.
+        companion_capacity:
+          type: integer
+          minimum: 1
+          maximum: 10
+        approved_count:
+          type: integer
+          minimum: 0
+          maximum: 10
+        available_spaces:
+          type: integer
+          minimum: 0
+          maximum: 10
+        status:
+          type: string
+          enum:
+          - upcoming
+          - past
+          - cancelled
+        cancelled_at:
+          anyOf:
+          - type: string
+            format: date-time
+            description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+          - type: 'null'
+        version:
+          type: integer
+          format: int64
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+          description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+        updated_at:
+          type: string
+          format: date-time
+          description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+      required:
+      - id
+      - host
+      - movie
+      - theatre
+      - starts_at
+      - local_date
+      - local_time
+      - companion_capacity
+      - approved_count
+      - available_spaces
+      - status
+      - cancelled_at
+      - version
+      - created_at
+      - updated_at
+    PublicPlanDetail:
+      allOf:
+      - $ref: '#/components/schemas/PlanSummary'
+      - type: object
+        properties:
+          visibility:
+            type: string
+            const: public
+          my_request:
+            anyOf:
+            - $ref: '#/components/schemas/JoinRequest'
+            - type: 'null'
+        required:
+        - visibility
+        - my_request
+      description: Authenticated nonmember projection. Does not contain meetup_note or approved_participants.
+    MemberPlanDetail:
+      allOf:
+      - $ref: '#/components/schemas/PlanSummary'
+      - type: object
+        properties:
+          visibility:
+            type: string
+            const: member
+          my_request:
+            anyOf:
+            - $ref: '#/components/schemas/JoinRequest'
+            - type: 'null'
+          meetup_note:
+            anyOf:
+            - type: string
+              maxLength: 1000
+            - type: 'null'
+          approved_participants:
+            type: array
+            items:
+              $ref: '#/components/schemas/UserSummary'
+            maxItems: 10
+        required:
+        - visibility
+        - my_request
+        - meetup_note
+        - approved_participants
+      description: Host or currently approved guest only. Participant list excludes host. Host my_request is null.
+    PlanDetail:
+      oneOf:
+      - $ref: '#/components/schemas/PublicPlanDetail'
+      - $ref: '#/components/schemas/MemberPlanDetail'
+      discriminator:
+        propertyName: visibility
+        mapping:
+          public: '#/components/schemas/PublicPlanDetail'
+          member: '#/components/schemas/MemberPlanDetail'
+    PlanCreate:
+      type: object
+      properties:
+        movie_id:
+          type: string
+          format: uuid
+        theatre_id:
+          type: string
+          format: uuid
+        starts_at:
+          type: string
+          format: date-time
+          description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+        companion_capacity:
+          type: integer
+          minimum: 1
+          maximum: 10
+        meetup_note:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+      required:
+      - movie_id
+      - theatre_id
+      - starts_at
+      - companion_capacity
+      additionalProperties: false
+    PlanPatch:
+      type: object
+      properties:
+        companion_capacity:
+          type: integer
+          minimum: 1
+          maximum: 10
+        meetup_note:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+      additionalProperties: false
+      minProperties: 1
+      description: Only these fields are mutable. Null or empty note clears it.
+    DecisionInput:
+      type: object
+      properties:
+        decision:
+          type: string
+          enum:
+          - approve
+          - decline
+      required:
+      - decision
+      additionalProperties: false
+    MessageCreate:
+      type: object
+      properties:
+        body:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      required:
+      - body
+      additionalProperties: false
+    Message:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        plan_id:
+          type: string
+          format: uuid
+        sequence:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Monotonic within this plan; assigned transactionally under the plan lock.
+        author:
+          $ref: '#/components/schemas/UserSummary'
+        body:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        created_at:
+          type: string
+          format: date-time
+          description: RFC 3339 instant; explicit offset required on input, UTC Z on output.
+      required:
+      - id
+      - plan_id
+      - sequence
+      - author
+      - body
+      - created_at
+    MoviePage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Movie'
+          maxItems: 100
+        next_cursor:
+          anyOf:
+          - type: string
+            maxLength: 2048
+          - type: 'null'
+      required:
+      - items
+      - next_cursor
+    TheatrePage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Theatre'
+          maxItems: 100
+        next_cursor:
+          anyOf:
+          - type: string
+            maxLength: 2048
+          - type: 'null'
+      required:
+      - items
+      - next_cursor
+    PlanPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlanSummary'
+          maxItems: 100
+        next_cursor:
+          anyOf:
+          - type: string
+            maxLength: 2048
+          - type: 'null'
+      required:
+      - items
+      - next_cursor
+    RequestPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/JoinRequest'
+          maxItems: 100
+        next_cursor:
+          anyOf:
+          - type: string
+            maxLength: 2048
+          - type: 'null'
+      required:
+      - items
+      - next_cursor
+    MessagePage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+          maxItems: 100
+        next_cursor:
+          type: string
+          maxLength: 2048
+      required:
+      - items
+      - next_cursor
+      description: next_cursor is non-null, including empty pages; use as after for continued polling. See conventions.md.

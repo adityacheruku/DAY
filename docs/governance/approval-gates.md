@@ -1,0 +1,36 @@
+# Human approval gates
+
+Approval concerns a concrete action and scope, not an agent's confidence. Manager completes authorized preparation and review before requesting a gated action. Human approvals persist across sessions when their evidence is recorded here; workers cannot create or expand them. Routine reversible work within an authorized phase does not need repeated permission.
+
+## Recorded authority
+
+| ID | Date | Decision / source | Scope and limitations |
+| --- | --- | --- | --- |
+| AP-001 | 2026-11-23 | User's “Day — Phase 2A: Persistent Multi-Agent Engineering Foundation” requirements | Confirms D-001–D-006, D-024, D-026 and requests documentation foundation. Does not approve every Phase 1 proposal or Phase 2B implementation. |
+| AP-002 | 2026-11-23 | User: “Approved to proceed … Phase 2A … documentation-only”; subsequent explicit implementation requests | Authorizes Phase 2A creation/validation/independent review only. Verify Git before commit/persistence claims; strict boundaries/identities/evidence; block conflicting specs. No features, paid resources, live providers, Phase 2B, or executable contract changes. |
+| AP-003 | 2026-11-23 | User's planning selections: “Annotate and defer” and “Build/test foundation” | Approves treatment of stale identity/profile specs and proposed Phase 2B target. Does not authorize Phase 2B to start. |
+
+These entries summarize actual conversation instructions; no user identity/signature or product personal data is stored. Quote/describe future approvals precisely, with task/decision IDs, conditions, superseded approval if any, and date. A checked checklist, reviewer recommendation, silence, elapsed time, or completed proposal is not approval.
+
+## Gates
+
+| Gate | Stop before | Allowed preparation / required record |
+| --- | --- | --- |
+| G-01 Age policy | Changing the approved minimum age of 18 | Identity impact proposal, specialist review; explicit human policy decision |
+| G-02 Personal data | Collecting gender or other additional personal information beyond approved name/age and private phone/auth necessities | Minimized purpose/data/retention proposal; explicit collection approval. DOB/documents are not implied by public age. |
+| G-03 Matching | Gender-based discovery/matching | Scope/privacy proposal and explicit approval; outside current MVP |
+| G-04 Identity assurance | Verification beyond approved Google/mobile OTP methods | Non-biometric alternatives and risk review, then explicit approval. D-020 remains blocked; phone/Google/declaration does not prove adulthood. |
+| G-05 Restrictions | Automated fraud scoring or significant account restrictions | Abuse/appeals/false-positive impact proposal and explicit approval. Do not infer a scoring system from rate limits. |
+| G-06 Exposure | Changing approved public/private data exposure | Field/access matrix and privacy review, then explicit approval. Existing name+age approval does not expose phone, verification details, or guest membership. |
+| G-07 Paid resources | Introducing recurring paid infrastructure/services | Concrete provider, resource, cost/limits and rollback proposal; explicit spending approval. No OTP/cloud subscription inferred. |
+| G-08 Domain invariants | Changing critical capacity, ownership, or request/lifecycle invariants | Domain/concurrency impact and review; explicit approval. Initial adoption of unresolved Phase 1 proposals also needs their decision. |
+| G-09 Destructive data | Destructive migrations/data operations | Concrete migration, backup/restore and impact evidence, then explicit approval; none in Phase 2A |
+| G-10 Production | Production deployment | Reviewed artifact/change, validation and rollback plan, then explicit deployment approval |
+| G-11 Scope/phase | Expanding MVP scope or starting Phase 2B/later work | Bounded task list and reviewable handoff; explicit scope/phase authorization |
+| G-12 Contract freeze | Modifying OpenAPI YAML or other executable contracts during Phase 2A | Separate explicit authorization. Current AP-002 permits surrounding Markdown notices only. |
+
+## Procedure
+
+Manager records pending action, affected decision/task IDs, exact missing approval, review evidence, and what remains blocked in the backlog/phase status. Continue independent authorized work. Ask once at the point of need, explaining the applicable gate. Record the response and scope before dependent work resumes. Do not upgrade Proposed/Deferred/Blocked entries because a worker finished a proposal.
+
+If a tool auto-review rejects an action, use a compliant alternative where possible; otherwise disclose the rejected action and reason separately. Never invent a rejection or approval. No auto-review rejection occurred in this Phase 2A execution.

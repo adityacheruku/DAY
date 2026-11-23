@@ -1,0 +1,36 @@
+# Task backlog
+
+Manager is the sole editor. Decision authority is in the [register](../governance/decision-register.md); execution authority is in [phase status](../governance/phase-status.md). A dependency is satisfied only by accepted evidence and applicable approval, not merely a worker report.
+
+States: `draft → ready → in_progress → in_review → integrated → done`; findings can move `in_review → changes_requested → in_progress`; any non-done task can be `blocked` with a reason/resumption condition. `done` requires checks, required reviews, correction closure, integration, and persisted state. Review recommendation does not authorize a phase.
+
+## Phase 2A — authorized documentation only
+
+| Task | Responsibility / owner | State | Dependencies / completion evidence |
+| --- | --- | --- | --- |
+| DAY-2A-01 | Handbook/templates/routing; worker draft, Manager integration | done | AP-001/AP-002; [contract](tasks/2a-01-agent-handbook.md); independent review accepted for human handoff |
+| DAY-2A-02 | Historical notices; Identity worker | done | AP-001/AP-002; [contract](tasks/2a-02-reconciliation-notices.md); no YAML changes; specialist/architecture review accepted |
+| DAY-2A-03 | Governance/register/backlog/current authority; Manager | done | AP-001–003; [contract](tasks/2a-03-governance.md); shared state integrated and independently reviewed |
+| DAY-2A-04 | Focused static validation and manifest; Manager | done | Integrated 01–03; [validation record](reviews/2a-validation.md); final metadata/check refresh completed |
+| DAY-2A-05 | Independent documentation review; Reviewer + specialist | done | 01–04; [review contract](tasks/2a-05-independent-review.md); [actual reviews](reviews/2a-independent-review.md), no actionable findings |
+
+## Phase 2B — proposed build/test foundation, NOT authorized
+
+All tasks below are `draft`, with an additional phase-authorization block G-11. The descriptions are planning contracts, not permission to write files. All exclude feature screens, product endpoints, domain migrations, live providers, paid resources, or production deployments. Expand a selected row using the [task template](../agents/task-template.md) before assignment; permitted file sets must then be exact, not inferred from role.
+
+| ID | One responsibility / owner / tier / risk | Dependencies | Proposed files / output and acceptance | Relevant future checks / review |
+| --- | --- | --- | --- | --- |
+| B01 | Domain decision proposal; Manager + domain reviewer; High / High | Phase 2B authorization | docs/governance and domain review package; explicitly decide D-007–D-014 and scope of coordination through human approval. Worker cannot adopt protected rules. | Cross-check lifecycle/capacity/privacy matrix; domain/architecture review + G-08/G-06/G-11 where applicable |
+| B02 | Eligibility/public-age proposal; Identity; High / High | Phase 2B authorization | Dedicated design proposal; compare non-biometric methods, minimal data, provenance/update and underage handling. No method/data selected without approval; D-020/D-021 stay blocked until decided. | Threat/privacy review; distinguish policy, claimed age, evidence, OTP; G-02/G-04/G-06 as applicable |
+| B03 | Phone/Google/linking threat design; Identity; High / High | Phase 2B authorization; B02 only where eligibility semantics needed | Dedicated auth proposal; phone-required Google/OTP, linking/recovery/recycled-number cases, OTP cost/abuse and secrets. Pending decisions stay explicit. | Specialist review, no age-proof shortcut, applicable gates before provider/data/restriction choices |
+| B04 | Revised OpenAPI proposal; Backend; High / High | Reviewed B02/B03 decisions, contract-change authorization | docs/api only; reviewed identity/profile shapes and authorization/error cases, no endpoints implemented | Full contract/reference/schema checks where available; Identity+Reviewer; resolve frozen/incomplete status through explicit approval |
+| B05 | Revised database design proposal; Data; High / High | B04 plus relevant B01–B03 decisions | docs/data only; constraints/transactions/identity privacy mapping, no migrations | Contract-to-data traceability and concurrency review; required approvals before new collection/invariants |
+| B06 | Toolchain/repository baseline; Infrastructure; Moderate / Medium | Phase 2B authorization only | Reviewed version/setup manifest and local Git setup, no remote publication or paid resource; choose supported compatible versions with evidence | Version/availability inspection, Git status and reproducible commands; independent review |
+| B07 | Minimal Android build scaffold; Android; Moderate / Medium | B06 | android/ only; compile-ready structural baseline, no feature screens or onboarding | Relevant build/lint/minimal boundary checks; independent review |
+| B08 | Minimal Python build/test scaffold; Backend; Moderate / Medium | B06 | backend/ only; package/test tooling with no product endpoints | Import/lint/test harness checks; independent review |
+| B09 | Disposable PostgreSQL harness; Data; Moderate / Medium | B06/B08 | Backend test-support only; ephemeral local DB and synthetic fixtures, no domain migrations or paid DB | Start/cleanup/repeatability verification with PostgreSQL; independent review |
+| B10 | Build/static/test CI; Infrastructure; Moderate / Medium | B07/B08/B09 | CI configuration only, no deployment, real secrets, providers or paid service commitments | Validate workflow structure and available local commands; independent review |
+| B11 | Foundation/contract checks; Quality; Moderate / Medium | B07/B08/B09; B04/B05 only for checks of revised specs | Test/quality support only; reproducible foundational checks, not claims of unbuilt auth/feature behavior | Negative schema cases and architecture/build boundaries; independent review |
+| B12 | Integrated foundation review; Independent Reviewer; High / High | All authorized foundation tasks complete; unresolved design items documented | Review evidence and handoff only; list unresolved blockers and exact phase outcomes | Re-run targeted checks, verify no features/live services; human handoff before next scope |
+
+B06–B10 and unaffected B11 checks must not gain artificial dependencies on adult-assurance or domain decisions. B01–B05 can finish proposals while decisions remain blocked, but dependent product implementation cannot start. For B03/B02 concurrent work, use distinct proposal files and explicit ownership; otherwise serialize the shared Identity worker. B07/B08 may run concurrently with disjoint scopes.
