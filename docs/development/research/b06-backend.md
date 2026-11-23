@@ -16,6 +16,10 @@ Evidence checked 2026-11-23 by Backend worker `/root/b06_backend`. Moderate capa
 
 Lock the transitive graph for each authorized delivery. The observed resolver selected **Starlette 1.10.0**, **AnyIO 4.16.0**, **Pydantic Core 2.50.5** and **greenlet 3.5.6**. Starlette and AnyIO are transitive until Day directly imports them. When later async tests need an async pytest runner, consider the existing AnyIO pytest plugin and test against its selected asyncio backend. A separate async pytest plugin, Testcontainers library, second DB driver, separate pool library, or FastAPI standard extras adds scope with no established B06 need. Test locking and capacity invariants against real PostgreSQL after authorization. [AnyIO testing](https://anyio.readthedocs.io/en/stable/testing.html)
 
+## Review correction
+
+The final B06 runtime pin is **CPython 3.12.16**, which supersedes the original 3.12.14 candidate. The 3.12.14 resolver observations below record the actual local interpreter. Install and test the selected patch during authorized scaffolding. [CPython 3.12.16 release](https://www.python.org/downloads/release/python-31216/), [3.12 release schedule](https://peps.python.org/pep-0693/)
+
 ## Verification and handoff
 
 On the existing CPython 3.12.14 Linux x86_64 interpreter, pip 26.2.2 resolved the eight top-level Python pins above in one wheel-only dry-run against PyPI. A separate dry-run substituting legacy HTTPX 0.28.1 for HTTPX2 also resolved. These checks used `python -m pip --disable-pip-version-check install --index-url https://pypi.org/simple --dry-run --ignore-installed --no-cache-dir --only-binary=:all:` followed by the exact requirements in the table. They confirm interpreter constraints, compatible metadata and wheel selection for that host. No packages were installed, services started, imports from the resolved environment executed or PostgreSQL integration run. A different architecture or libc requires its own wheel/distribution check.

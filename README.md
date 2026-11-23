@@ -2,7 +2,7 @@
 
 Day is a planned native Android movie companion app. A host creates a plan for a movie, theatre, date, time, and number of companions. Other people discover plans, request to join, and coordinate an approved visit.
 
-**Phase 2A is complete and human-accepted. The separately authorized repository persistence/documentation smoke verification is complete and awaiting review.** Phase 1 architecture remains a historical proposal except for explicitly approved or superseded requirements in the [decision register](docs/governance/decision-register.md). No application source, screens, build scaffolding, migrations, live providers, CI configuration or deployments are included. Phase 2B is not authorized.
+**Phase 2A and the repository persistence milestone are human-accepted.** Phase 2B authorization covers B06 toolchain documentation. Build scaffolding requires separate authorization.
 
 ## Technology direction
 
@@ -17,7 +17,7 @@ Day is a planned native Android movie companion app. A host creates a plan for a
 
 Start with [AGENTS.md](AGENTS.md), [current phase](docs/governance/phase-status.md), [decisions](docs/governance/decision-register.md), and [backlog](docs/development/task-backlog.md). Use the [agent handbook](docs/agents/README.md), [approval gates](docs/governance/approval-gates.md), and [Phase 2A validation](docs/development/reviews/2a-validation.md) for work and handoff evidence.
 
-Phase 2A was human-accepted after two [independent completed-document reviews](docs/development/reviews/2a-independent-review.md). Current [persistence/smoke evidence](docs/development/reviews/persistence-and-smoke.md) records the bounded next activity. Phase 2B is not authorized.
+Phase 2A was human-accepted after two [independent completed-document reviews](docs/development/reviews/2a-independent-review.md). The accepted [persistence and smoke-test evidence](docs/development/reviews/persistence-and-smoke.md) records the private repository and orchestration exercise. The [B06 toolchain baseline](docs/development/toolchain-baseline.md) records the versions for future build work.
 
 1. [Scope and assumptions](docs/product/scope.md)
 2. [Requirements and acceptance scenarios](docs/product/requirements.md)

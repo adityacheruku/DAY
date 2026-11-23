@@ -13,6 +13,8 @@ Infrastructure worker `/root/b06_infra`, 2026-11-23. Moderate capability request
 
 The image API reports amd64 manifest `sha256:8d174ddfb292f26b6ec8d97f55d944ccab547fa8bfe9e4fd3c24afdc819ee423` and arm64 manifest `sha256:783f838eb1cd91c8371dca3569c21c4eed2df03e18fbc430240ab36a5e030e9e`. This is metadata evidence. Image pull, startup, SQL connectivity and PostgreSQL adapter tests remain future checks.
 
+The final toolchain baseline selects CPython 3.12.16 after independent review identified a newer security patch. The table above records the original worker candidate and the local probes below still refer to 3.12.14. [Final patch release](https://www.python.org/downloads/release/python-31216/)
+
 ## Local availability observed
 
 | Probe | Result |

@@ -18,14 +18,14 @@ Use the explicit Kotlin Android plugin with AGP 8. AGP 9 changes Kotlin integrat
 
 | When needed | Baseline |
 | --- | --- |
-| Python scaffold | CPython 3.12.14, uv 0.13.9, FastAPI 0.165.0 and Uvicorn 0.54.0 without optional extras |
+| Python scaffold | CPython 3.12.16, uv 0.13.9, FastAPI 0.165.0 and Uvicorn 0.54.0 without optional extras |
 | Validation | Pydantic 2.14.4 as a direct dependency when imported |
 | Test scaffold | pytest 9.2.0 |
 | In-process HTTP test | HTTPX2 2.16.2 for the resolved Starlette 1.10.0 TestClient. HTTPX 0.28.1 is a separately evaluated alternative for direct async transport. Choose one per use case and avoid an extra client without a concrete need. |
 | Disposable database harness | PostgreSQL 17.12 and Psycopg binary 3.3.9, with the official Bookworm image index recorded in the infrastructure evidence |
 | Future persistence and migrations | SQLAlchemy asyncio 2.1.9 when an ORM adapter needs it, Alembic 1.20.1 when migration work is authorized |
 
-CPython 3.12 receives security fixes through October 2028 and PostgreSQL 17 is supported until 2029-11-08. The Python pins resolved from wheels on Linux x86_64 with CPython 3.12.14. Validate other platforms through their own resolver and smoke test. See [backend compatibility and resolver evidence](research/b06-backend.md).
+CPython 3.12.16 is the selected security patch and the 3.12 line receives security fixes through October 2028 and PostgreSQL 17 is supported until 2029-11-08. The worker resolved the Python wheels on the available CPython 3.12.14 host. Use the selected 3.12.16 runtime for scaffold verification. Validate other platforms through their own resolver and smoke test. See [backend compatibility and resolver evidence](research/b06-backend.md).
 
 ## Reproducibility and later checks
 

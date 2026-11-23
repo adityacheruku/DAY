@@ -16,7 +16,7 @@ No worker grants human approvals. Manager records evidence and changes status on
 
 | ID | Status | Subject and recommendation | Authority / owner / next action |
 | --- | --- | --- | --- |
-| D-001 | Approved | Day; native Kotlin/Compose Android, Clean Architecture/MVVM; Python FastAPI; PostgreSQL | AP-001; Manager; preserve stack. Material 3 direction is specified for the Android role; exact dependencies remain D-016. |
+| D-001 | Approved | Day; native Kotlin/Compose Android, Clean Architecture/MVVM; Python FastAPI; PostgreSQL | AP-001; Manager; preserve stack. Material 3 direction is specified for the Android role; B06 version selections are recorded at D-030. |
 | D-002 | Approved | Minimum age 18+; a declared age is not proof of adulthood | AP-001; Identity; enforce only through a separately reviewed method D-020. Policy itself needs no repeat approval. |
 | D-003 | Approved | Name and age are the only publicly visible user profile attributes; no profile photo | AP-001; Identity/Android; source/update semantics blocked at D-021. IDs and meetup data are not displayed profile traits. Phone/verification/Google/session data stay private. |
 | D-004 | Approved | Google sign-in and mobile OTP login; every account, including Google users, must verify a mobile number | AP-001; Identity; replaces exclusivity/no-phone assumptions. Details are D-022/D-023. OTP proves temporary number control, not adulthood or legal identity. |
@@ -31,7 +31,7 @@ No worker grants human approvals. Manager records evidence and changes status on
 | D-013 | Proposed | Guest list, meetup notes, and discussion private to host/current approved guests; polling coordination | Phase 1 ADR 0007; B01 confirms MVP inclusion and access boundaries. D-003 does not make guest membership publicly discoverable. |
 | D-014 | Proposed | Hosts enter showtime; no screening-availability guarantee | Phase 1 workflows; B01 product decision; clearly communicate limits if adopted. |
 | D-015 | Deferred | Movie/theatre/showtime source, accuracy, licensing, catalog operations, launch region | Manager/Backend; decide before catalog/product implementation; no external catalog integration now. |
-| D-016 | Deferred | Android SDKs, package ID, signing metadata, dependency versions, Gradle granularity; Python/build version baseline | Android/Infrastructure; B06 recommendation with compatibility evidence. No exact versions silently approved. |
+| D-016 | Deferred | Android production package ID, signing metadata, physical Gradle module layout and dependencies beyond the B06 set | Android/Infrastructure; decide when needed in separately authorized work. B06 selections and provisional SDK floor are recorded at D-030. |
 | D-017 | Deferred | Cloud provider/region, recovery/sizing targets, rate-limit capability, paid resources | Infrastructure; provider-neutral Phase 1 design only; AP-002 prohibits provisioning; paid/deploy gates apply. |
 | D-018 | Deferred | Moderation/report/block/appeal and incident operations | Manager/Identity; before public release; propose bounded MVP treatment without fraud scoring or significant restrictions by inference. |
 | D-019 | Deferred | Retention durations, account export/deletion, disabled-host handling, legal holds, restore deletion ledger | Data/Identity; Phase 1 durations remain proposals; approve before release/data collection. |
@@ -42,9 +42,10 @@ No worker grants human approvals. Manager records evidence and changes status on
 | D-024 | Approved | Preserve capacity correctness and prevent conflicting transitions; server authorization is authoritative | AP-001 role/quality requirements; Data/Backend. Exact numeric/lifecycle choices above remain Proposed; existing transaction design is preserved, not blanket-approved. |
 | D-025 | Proposed | Other unsuperseded Phase 1 ADR details, REST/error/session TTL/retry/timezone/locking choices | ADR 0001–0007 remain Proposed. Preserve as baseline recommendations; specialist review before dependent implementation. |
 | D-026 | Approved | Phase 2A logical roles, task contracts, risk reviews, session memory, and approval gates | AP-001/AP-002; Manager; operational evidence must distinguish intended system from tested scope. |
-| D-027 | Approved | Annotate/defer outdated contracts; Phase 2B proposed as build/test foundation only | AP-003; Manager; frozen OpenAPI, no Phase 2B authority. |
+| D-027 | Approved | Annotate/defer outdated contracts; Phase 2B proposed as build/test foundation only | AP-003; Manager; frozen OpenAPI. AP-006 separately authorizes B06 alone. |
 | D-028 | Approved | Completed Phase 2A engineering foundation is human-accepted | AP-004; Manager; accepts eight-role governance/protocol/review/routing/register/session state. Historical independent evidence remains distinct from human acceptance; product proposals stay unresolved. |
 | D-029 | Approved | Repository persistence and one documentation-only orchestration verification | AP-005; Manager; private target supplied as `adityacheruku/DAY`, complete accepted baseline protected, isolated worker and independent reviewer evidence required. Private visibility/read-write access were verified after the user updated access; baseline/tag and reviewed smoke commit were pushed/read back. See [actual evidence](../development/reviews/persistence-and-smoke.md). This verifies only the bounded documentation exercise, not model switching or feature orchestration. |
+| D-030 | Proposed | B06 version baseline for Android, Python tooling and the future disposable PostgreSQL harness | AP-006 authorized selection and documentation. See [toolchain baseline](../development/toolchain-baseline.md) for exact versions, compatibility evidence and subsequent execution checks. The [independent review](../development/reviews/b06-toolchain.md) verified the final 3.12.16 correction. Human authorization is pending for build work. |
 
 ## Specific supersessions and conflict resolution
 

@@ -16,4 +16,4 @@ Workers may create one commit containing their assigned Markdown. Keep main and 
 
 ## Completion report
 
-Manager records identities, evidence, checks and limitations after review.
+Done under AP-006. The Manager integrated the three scoped reports and closed the independent review finding by selecting CPython 3.12.16. The [specification](../toolchain-baseline.md) and [review evidence](../reviews/b06-toolchain.md) record execution identities, checks and limits. The next authorized action requires human selection of a build task.
