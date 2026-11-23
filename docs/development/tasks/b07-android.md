@@ -10,3 +10,7 @@ AP-007 authorizes B07 only from 93995706501b4f6145d71f269631338899703eb9, with B
 | Independent Reviewer | /workspace/day-b07 | Read-only integrated candidate. Review toolchain, evidence, permissions, repository and wrapper security, dependency scope and architectural boundaries. Verify correction closure. |
 
 Inputs are AGENTS, B06 baseline, Android architecture, phase status and backlog. Worker commits are confined to their owned paths, and workers may not push. Manager assembles a review candidate on the isolated B07 branch, resolves findings with owners, then publishes the reviewed PR. Record exact tool versions, checks and blockers. Production signing, product features, backend, frozen contract, CI and B08–B12 are outside scope.
+
+## Handoff
+
+Android and Infrastructure delivered disjoint commits. Quality built the integrated source and a distinct read-only reviewer accepted the candidate and evidence. See the [executed checks and review disposition](../reviews/b07-android.md). The B07 branch is ready for the reviewed PR to main.

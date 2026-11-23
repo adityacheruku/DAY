@@ -17,7 +17,7 @@ Day is a planned native Android movie companion app. A host creates a plan for a
 
 Start with [AGENTS.md](AGENTS.md), [current phase](docs/governance/phase-status.md), [decisions](docs/governance/decision-register.md), and [backlog](docs/development/task-backlog.md). Use the [agent handbook](docs/agents/README.md), [approval gates](docs/governance/approval-gates.md), and [Phase 2A validation](docs/development/reviews/2a-validation.md) for work and handoff evidence.
 
-Phase 2A was human-accepted after two [independent completed-document reviews](docs/development/reviews/2a-independent-review.md). The accepted [persistence and smoke-test evidence](docs/development/reviews/persistence-and-smoke.md) records the private repository and orchestration exercise. The [B06 toolchain baseline](docs/development/toolchain-baseline.md) records the versions for future build work.
+Phase 2A was human-accepted after two [independent completed-document reviews](docs/development/reviews/2a-independent-review.md). The accepted [persistence and smoke-test evidence](docs/development/reviews/persistence-and-smoke.md) records the private repository and orchestration exercise. The [B06 toolchain baseline](docs/development/toolchain-baseline.md) records the versions used by the [B07 Android scaffold](android/README.md).
 
 1. [Scope and assumptions](docs/product/scope.md)
 2. [Requirements and acceptance scenarios](docs/product/requirements.md)
@@ -33,4 +33,4 @@ Specifications do not assert that anything is built, runtime-tested, or provisio
 
 ## Repository boundaries
 
-The project contains documentation and a frozen declarative API contract. Future Android/backend/infrastructure layouts remain specifications only. Files are saved locally at `/workspace/Day` and the exact accepted 49-file baseline is committed locally. Private [GitHub persistence](https://github.com/adityacheruku/DAY) and the accepted baseline tag were verified after the user updated access. The [session-entry checklist](docs/development/session-entry-checklist.md) is the reviewed smoke-test output. Remote publication is evidence from current checks, not a guarantee of future retention. No managed-environment rename is claimed. See [AGENTS.md](AGENTS.md) for work constraints.
+The project contains the B07 Android scaffold, engineering documentation and a frozen declarative API contract. The backend and infrastructure remain specifications. Files are saved locally at `/workspace/Day` and the exact accepted 49-file baseline is committed locally. Private [GitHub persistence](https://github.com/adityacheruku/DAY) and the accepted baseline tag were verified after the user updated access. The [session-entry checklist](docs/development/session-entry-checklist.md) is the reviewed smoke-test output. Remote publication is evidence from current checks, not a guarantee of future retention. No managed-environment rename is claimed. See [AGENTS.md](AGENTS.md) for work constraints.

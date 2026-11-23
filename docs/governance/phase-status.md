@@ -1,6 +1,6 @@
 # Current phase status
 
-B06 and the preceding milestones are human-accepted. AP-007 authorizes B07 only. The minimal Android scaffold is in progress on the isolated B07 branch.
+B06 and the preceding milestones are human-accepted. AP-007 authorizes B07 only. The Android scaffold built successfully and passed independent review on the isolated B07 branch. The change awaits PR merge.
 
 This file owns current authorization, blockers, next actions, and execution evidence. [Decision register](decision-register.md) owns decision status; [backlog](../development/task-backlog.md) owns task status. Manager updates these references at session exit.
 
@@ -30,7 +30,7 @@ Roles are logical, not a persistent scheduler. Historical Phase 2A evidence supp
 - Phase 1 domain proposals D-007–D-014 and other open choices remain unapproved.
 - Human Phase 2A acceptance is recorded at AP-004. AP-005 permits only repository persistence and one documentation smoke test; no product-blocker resolution or feature work. GitHub access blocker was resolved by the user; private baseline and reviewed smoke output have been published and read back.
 - B06 is accepted. B07 follows the [toolchain baseline](../development/toolchain-baseline.md) and [B07 contract](../development/tasks/b07-android.md).
-- B08–B12 require separate authorization.
+- [B07 verification and review](../development/reviews/b07-android.md) passed for the debug scaffold. Device testing remains unverified. B08–B12 require separate authorization.
 - Next session: read AGENTS, this file, register, backlog, recent changes/manifests and pending approvals. Do not treat a completed Phase 2A handoff as permission for Phase 2B.
 
 ## Post-acceptance smoke execution
