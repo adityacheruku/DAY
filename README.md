@@ -2,7 +2,7 @@
 
 Day is a planned native Android movie companion app. A host creates a plan for a movie, theatre, date, time, and number of companions. Other people discover plans, request to join, and coordinate an approved visit.
 
-**Phase 2A and the repository persistence milestone are human-accepted.** Phase 2B authorization covers B06 toolchain documentation. Build scaffolding requires separate authorization.
+**Phase 2A and the repository persistence milestone are human-accepted.** The accepted B06 baseline supplies the toolchain for the B07 Android scaffold authorized by AP-007.
 
 ## Technology direction
 
