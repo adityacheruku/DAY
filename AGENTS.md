@@ -2,11 +2,11 @@
 
 ## Authorization and entry protocol
 
-Current authorization is **Phase 2A: documentation-only engineering foundation**. Read [phase status](docs/governance/phase-status.md), [decision register](docs/governance/decision-register.md), and [task backlog](docs/development/task-backlog.md) before work. Inspect recent Git changes if Git exists; otherwise use the recorded file-hash baseline and task ownership. Identify pending approvals and blockers, then resume only authorized tasks.
+Phase 2A is **complete and human-accepted**. Current authorization is **repository persistence and one documentation-only orchestration smoke test**, AP-004/AP-005. Read [phase status](docs/governance/phase-status.md), [decision register](docs/governance/decision-register.md), and [task backlog](docs/development/task-backlog.md) before work. Inspect recent Git changes, remotes and actual access; use a manifest fallback only where Git is unavailable. Identify pending approvals and blockers, then resume only authorized tasks.
 
-The user approved Phase 2A and its conditions on 2026-11-23. This permits role/governance documents, templates, reconciliation annotations, review records, and a proposed Phase 2B backlog. It does not approve Phase 1 proposals in bulk. Stop for human review when Phase 2A is complete. **Phase 2B is not authorized.**
+The user accepted the eight-role foundation and Phase 2A handoff on 2026-11-23, then authorized Git/GitHub verification, a private remote, commits of the complete baseline, one bounded documentation worker/reviewer test, and evidence/state updates. This does not approve Phase 1 product proposals in bulk. Stop after returning verification evidence. **Phase 2B is not authorized.**
 
-Do not implement features, Compose screens, FastAPI endpoints, source/build scaffolds, database migrations, live authentication, infrastructure, CI configuration, or deployments in this phase. Do not modify executable/declarative contracts: `docs/api/openapi.yaml` is frozen byte-for-byte. Mark conflicts in surrounding Markdown and block dependent implementation instead. Do not initialize Git, commit, push, or claim remote persistence in Phase 2A.
+Do not implement features, Compose screens, FastAPI endpoints, source/build scaffolds, database migrations, live authentication, infrastructure, CI configuration, or deployments. Do not modify executable/declarative contracts: `docs/api/openapi.yaml` is frozen byte-for-byte. Mark conflicts in surrounding Markdown and block dependent implementation instead. AP-005 supersedes the earlier Phase 2A no-Git task restriction only for authorized persistence: preserve files/history, verify private visibility before publishing, never force-push or overwrite existing remote content, and report actual access failures. No token may be logged or stored in repository URLs/files.
 
 ## Confirmed product requirements
 
@@ -23,7 +23,7 @@ Use the eight logical roles in [agent handbook](docs/agents/README.md). They are
 
 Every delegated assignment needs a persisted [task contract](docs/agents/task-template.md): one responsibility, input references, dependencies, allowed/restricted files, expected output, acceptance criteria, checks, risk, approval IDs, and completion condition. Follow [delegation protocol](docs/agents/delegation-protocol.md). Workers may not expand scope or grant approvals.
 
-Default to one worker, at most two concurrent workers with disjoint file ownership. Prefer isolated branches/worktrees when supported. In this checkout Git is unavailable: serialize shared-file changes and compare content manifests. Manager alone edits phase status, decision register, backlog, and shared integration records. Workers may write only assigned files and their assigned completion record.
+Default to one worker, at most two concurrent workers with disjoint file ownership. Use isolated branches/worktrees when supported; local Git now exists, and the smoke test must verify isolation rather than assume it. Serialize shared-file changes. Manager alone edits phase status, decision register, backlog, and shared integration records. Workers may write only assigned files and their assigned completion record, and may commit only when their contract explicitly authorizes it.
 
 Route using [model policy](docs/agents/model-routing.md). Discover supported models each session; record requested tier, execution identity, and actual model only when exposed. Never invent model names, cost savings, independent review, or successful routing. Escalate for risk, complexity, or two unsuccessful corrective attempts.
 

@@ -14,6 +14,14 @@ States: `draft → ready → in_progress → in_review → integrated → done`;
 | DAY-2A-04 | Focused static validation and manifest; Manager | done | Integrated 01–03; [validation record](reviews/2a-validation.md); final metadata/check refresh completed |
 | DAY-2A-05 | Independent documentation review; Reviewer + specialist | done | 01–04; [review contract](tasks/2a-05-independent-review.md); [actual reviews](reviews/2a-independent-review.md), no actionable findings |
 
+## Post-Phase 2A verification — authorized by AP-005 only
+
+| Task | Responsibility / owner | State | Dependencies / completion evidence |
+| --- | --- | --- | --- |
+| DAY-PERSIST-01 | Exact baseline, private remote and Git persistence; Manager/Infrastructure | blocked | Local 49-file baseline committed and byte-verified; supplied remote returns API 404/Git 403, access action pending; [contract](tasks/persist-01-repository.md) |
+| DAY-SMOKE-01 | One minimal session-entry checklist; Quality documentation worker | ready | AP-005, setup commit and isolated worktree; [contract](tasks/smoke-01-checklist.md); no feature code |
+| DAY-SMOKE-REVIEW-01 | Separate review of actual worker change/evidence; Independent Reviewer | draft | Worker commit and scoped checks; [review contract](tasks/smoke-01-review.md) |
+
 ## Phase 2B — proposed build/test foundation, NOT authorized
 
 All tasks below are `draft`, with an additional phase-authorization block G-11. The descriptions are planning contracts, not permission to write files. All exclude feature screens, product endpoints, domain migrations, live providers, paid resources, or production deployments. Expand a selected row using the [task template](../agents/task-template.md) before assignment; permitted file sets must then be exact, not inferred from role.
@@ -25,7 +33,7 @@ All tasks below are `draft`, with an additional phase-authorization block G-11. 
 | B03 | Phone/Google/linking threat design; Identity; High / High | Phase 2B authorization; B02 only where eligibility semantics needed | Dedicated auth proposal; phone-required Google/OTP, linking/recovery/recycled-number cases, OTP cost/abuse and secrets. Pending decisions stay explicit. | Specialist review, no age-proof shortcut, applicable gates before provider/data/restriction choices |
 | B04 | Revised OpenAPI proposal; Backend; High / High | Reviewed B02/B03 decisions, contract-change authorization | docs/api only; reviewed identity/profile shapes and authorization/error cases, no endpoints implemented | Full contract/reference/schema checks where available; Identity+Reviewer; resolve frozen/incomplete status through explicit approval |
 | B05 | Revised database design proposal; Data; High / High | B04 plus relevant B01–B03 decisions | docs/data only; constraints/transactions/identity privacy mapping, no migrations | Contract-to-data traceability and concurrency review; required approvals before new collection/invariants |
-| B06 | Toolchain/repository baseline; Infrastructure; Moderate / Medium | Phase 2B authorization only | Reviewed version/setup manifest and local Git setup, no remote publication or paid resource; choose supported compatible versions with evidence | Version/availability inspection, Git status and reproducible commands; independent review |
+| B06 | Toolchain baseline; Infrastructure; Moderate / Medium | Phase 2B authorization only | Reviewed version/setup manifest; reuse Git/persistence evidence from AP-005 rather than reinitialize or overwrite it; no paid resource | Version/availability inspection, Git status and reproducible commands; independent review |
 | B07 | Minimal Android build scaffold; Android; Moderate / Medium | B06 | android/ only; compile-ready structural baseline, no feature screens or onboarding | Relevant build/lint/minimal boundary checks; independent review |
 | B08 | Minimal Python build/test scaffold; Backend; Moderate / Medium | B06 | backend/ only; package/test tooling with no product endpoints | Import/lint/test harness checks; independent review |
 | B09 | Disposable PostgreSQL harness; Data; Moderate / Medium | B06/B08 | Backend test-support only; ephemeral local DB and synthetic fixtures, no domain migrations or paid DB | Start/cleanup/repeatability verification with PostgreSQL; independent review |
