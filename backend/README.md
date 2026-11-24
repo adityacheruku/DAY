@@ -46,3 +46,26 @@ uv run --locked --group postgres pytest integration_tests
 Each pytest session creates a uniquely named and labeled container with `--pull=never`, a Docker-assigned port bound to `127.0.0.1`, and database storage in tmpfs, then starts it separately. The fixture generates disposable credentials and uses synthetic test data. Run it without a DSN. Docker calls and readiness waits are bounded. Teardown matches the exact container name and session label, then force-removes that container and its anonymous volumes.
 
 If startup fails, check socket access, the server version, the architecture and the matching pre-pull. If a test process is forcibly terminated or cleanup fails, list test containers with `docker --host unix:///var/run/docker.sock ps -a --filter label=day.test.postgres`. Set `test_container_name` to the exact name from the interrupted run and verify that the matching container's `day.test.postgres` label equals that name. Remove that container alone with `docker --host unix:///var/run/docker.sock rm -f -v "$test_container_name"`.
+
+## Opt-in foundation checks
+
+From `backend/`, use the pinned Python and uv to check the frozen API design and scaffold boundaries.
+
+```sh
+uv lock --check
+uv run --locked --group quality python -m pytest -W error foundation_tests
+```
+
+The quality group adds PyYAML for local structural checks. The default HTTP suite runs without this group or the PostgreSQL group. Contract checks and negative examples exercise document structure. They do not verify proposed API behavior, and they do not fetch external references. The frozen OpenAPI file remains the source of truth for these tests.
+
+## Android APK checks on the host
+
+Use the [Android setup guide](../android/README.md) to configure the approved JDK and SDK. Export `ANDROID_HOME`, confirm Build Tools 35.0.0 are installed, and run `./gradlew :app:assembleDebug :app:lintDebug` from `android/`. The checks inspect the resulting `android/app/build/outputs/apk/debug/app-debug.apk` with the SDK's `aapt`.
+
+From `backend/`, run:
+
+```sh
+uv run --locked python -B -m pytest -W error ../android/tests
+```
+
+These checks inspect the built package, launcher, SDK levels and permissions without an emulator. Device startup and accessibility behavior require separate runtime checks. Both suites above are local commands. The CI activation gate is documented in the [B10 verification record](../docs/development/reviews/b10-ci.md).

@@ -1,6 +1,6 @@
 # Current phase status
 
-B07–B10 are human-accepted. PR #4 merged at 95dd0ef87cc7e1b1845778c4b84f7cb6e19b1840 after verifying mergeability and head 3f73a96dc94c0c34588150e90cc15b0a01d726b3. Fetched main contains the reviewed commit and identical tree. Android, backend and OpenAPI were byte-identical to the pre-B10 baseline. AP-011 authorizes B11 only and does not authorize hosted CI activation.
+B07–B10 are human-accepted. PR #4 merged at 95dd0ef87cc7e1b1845778c4b84f7cb6e19b1840 after verifying mergeability and head 3f73a96dc94c0c34588150e90cc15b0a01d726b3. Fetched main contains the reviewed commit and identical tree. Android, backend and OpenAPI were byte-identical to the pre-B10 baseline. AP-011 authorizes B11 only and does not authorize hosted CI activation. B11 passed repeatable local foundation tests, APK checks and independent review. Its PR awaits human merge approval.
 
 This file owns current authorization, blockers, next actions, and execution evidence. [Decision register](decision-register.md) owns decision status; [backlog](../development/task-backlog.md) owns task status. Manager updates these references at session exit.
 
@@ -30,6 +30,7 @@ Roles are logical, not a persistent scheduler. Historical Phase 2A evidence supp
 - Phase 1 domain proposals D-007–D-014 and other open choices remain unapproved.
 - Human Phase 2A acceptance is recorded at AP-004. AP-005 permits only repository persistence and one documentation smoke test; no product-blocker resolution or feature work. GitHub access blocker was resolved by the user; private baseline and reviewed smoke output have been published and read back.
 - B06 is accepted. B07 follows the [toolchain baseline](../development/toolchain-baseline.md) and [B07 contract](../development/tasks/b07-android.md).
+- [B11 verification and review](../development/reviews/b11-quality.md) records structural checks, scaffold boundaries and the review correction.
 - [B10 verification and review](../development/reviews/b10-ci.md) records local passes and the hosted activation gate.
 - [B09 verification and review](../development/reviews/b09-postgres.md) completed on the isolated B09 branch. B09 has been accepted and merged.
 - [B08 verification and review](../development/reviews/b08-backend.md) completed on the isolated B08 branch.
