@@ -1,6 +1,6 @@
 # Current phase status
 
-B06–B12 are human-accepted. Documentation PR #6 merged at ef069d48e6f398f83b9a9ff21362ceebe4e87da7 after verifying head 8d6a484c9419cfe510d5f8a8681578fd8d3beb6c, target main, clean merge state and no blocking checks. Fetched remote main contains the reviewed commit and identical tree. AP-013 authorizes B01 design review only.
+B06–B12 are human-accepted. Documentation PR #6 merged at ef069d48e6f398f83b9a9ff21362ceebe4e87da7 after verifying head 8d6a484c9419cfe510d5f8a8681578fd8d3beb6c, target main, clean merge state and no blocking checks. Fetched remote main contains the reviewed commit and identical tree. AP-013 authorizes B01 design review only. The [reviewed B01 packet](../product/decisions/b01-meetup-rules.md) awaits human decisions. No implementation is authorized.
 
 This file owns current authorization, blockers, next actions, and execution evidence. [Decision register](decision-register.md) owns decision status; [backlog](../development/task-backlog.md) owns task status. Manager updates these references at session exit.
 
