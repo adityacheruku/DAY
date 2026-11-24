@@ -11,3 +11,7 @@ AP-008 authorizes B08 only after accepted B07. Medium risk. Moderate capability 
 | Manager | /workspace/day-b08 | Assemble candidate, verify test results and frozen contract, coordinate corrections, own records and reviewed PR. |
 
 Workers may commit owned files only and may not push. Run uv lock --check, locked sync and pytest under the pinned runtime. Exercise Uvicorn startup, health HTTP and graceful shutdown locally on loopback. Record actual runtime and test results, checks, warnings and blockers. Retain only reviewed changes. Product APIs, identity, Postgres, CI, deployment, frozen contract changes and B09–B12 are out of scope. The B08 PR is the stopping point.
+
+## Handoff
+
+The three workers delivered separate scoped commits. The candidate passed locked installation, ten tests with warnings treated as errors, and a real loopback lifecycle check. The independent reviewer accepted the candidate and evidence without findings. See the [verification record](../reviews/b08-backend.md).
