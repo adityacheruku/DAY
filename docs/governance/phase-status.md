@@ -1,6 +1,6 @@
 # Current phase status
 
-B07 is accepted under AP-008. PR #1 was merged at cddf3910d266bcc84fad3df64f2dc955540c8be6 after verifying mergeability and reviewed head aec73ccc63ebcf4b0458ad5ac9319a7266cbd639. The fetched remote main contained the reviewed commit and an identical Android tree. AP-008 authorizes B08 only.
+B07 is accepted under AP-008. PR #1 was merged at cddf3910d266bcc84fad3df64f2dc955540c8be6 after verifying mergeability and reviewed head aec73ccc63ebcf4b0458ad5ac9319a7266cbd639. The fetched remote main contained the reviewed commit and an identical Android tree. AP-008 authorizes B08 only. B08 passed locked setup, ten HTTP and scope tests, local Uvicorn startup and shutdown, and independent review. Its PR awaits human review.
 
 This file owns current authorization, blockers, next actions, and execution evidence. [Decision register](decision-register.md) owns decision status; [backlog](../development/task-backlog.md) owns task status. Manager updates these references at session exit.
 
@@ -30,6 +30,7 @@ Roles are logical, not a persistent scheduler. Historical Phase 2A evidence supp
 - Phase 1 domain proposals D-007–D-014 and other open choices remain unapproved.
 - Human Phase 2A acceptance is recorded at AP-004. AP-005 permits only repository persistence and one documentation smoke test; no product-blocker resolution or feature work. GitHub access blocker was resolved by the user; private baseline and reviewed smoke output have been published and read back.
 - B06 is accepted. B07 follows the [toolchain baseline](../development/toolchain-baseline.md) and [B07 contract](../development/tasks/b07-android.md).
+- [B08 verification and review](../development/reviews/b08-backend.md) completed on the isolated B08 branch.
 - [B07 verification and review](../development/reviews/b07-android.md) passed for the debug scaffold. Device testing remains unverified. B09–B12 require separate authorization.
 - Next session: read AGENTS, this file, register, backlog, recent changes/manifests and pending approvals. Do not treat a completed Phase 2A handoff as permission for Phase 2B.
 

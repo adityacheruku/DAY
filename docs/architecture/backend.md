@@ -4,7 +4,7 @@
 
 ## Proposed stack
 
-Python FastAPI with Pydantic transport schemas, SQLAlchemy 2 async adapters, an async PostgreSQL driver, Alembic migrations, and pytest-based tests are the proposed implementation tools. The [B06 toolchain baseline](../development/toolchain-baseline.md) records the selected versions and when each dependency is needed. Lock generation and runtime checks belong to authorized scaffolding. PostgreSQL 17 is the infrastructure baseline; verify support at provider selection. No Python package, routes, ORM models, or migrations are implemented here.
+Python FastAPI with Pydantic transport schemas, SQLAlchemy 2 async adapters, an async PostgreSQL driver, Alembic migrations, and pytest-based tests are the proposed implementation tools. The [B06 toolchain baseline](../development/toolchain-baseline.md) records the selected versions and when each dependency is needed. The [B08 scaffold](../../backend/README.md) provides a pinned local ASGI entry point and an operational health route. PostgreSQL 17 remains the infrastructure baseline for later work.
 
 ## Boundaries
 
