@@ -51,6 +51,7 @@ No worker grants human approvals. Manager records evidence and changes status on
 | D-033 | Approved | Human acceptance and integration of B08 | AP-009. Verified the [PR #2](https://github.com/adityacheruku/DAY/pull/2) reviewed head, mergeability and identical backend tree on fetched main. B09 alone is authorized. |
 | D-034 | Approved | Human acceptance and integration of B09 | AP-010. Verified [PR #3](https://github.com/adityacheruku/DAY/pull/3) head, mergeability, ancestry and identical tree on fetched main. B10 alone is authorized. |
 | D-035 | Approved | Human acceptance and integration of B10, with hosted CI activation gated | AP-011. Verified [PR #4](https://github.com/adityacheruku/DAY/pull/4) exact head, mergeability, ancestry and identical remote tree. Keep DAY_CI_ENABLED disabled or unset. B11 alone is authorized. |
+| D-036 | Approved | Human acceptance and integration of B11 | AP-012. Verified [PR #5](https://github.com/adityacheruku/DAY/pull/5) exact head, mergeability, ancestry and identical fetched tree. B12 review alone is authorized. |
 
 ## Specific supersessions and conflict resolution
 

@@ -32,3 +32,5 @@ The independent reviewer accepted integrated candidate 7b79d059e4c6e344fb78d6d98
 These are local, structural design checks and APK metadata checks. They establish neither implementation of the proposed contract nor runtime Android rendering or accessibility behavior. The validation scope is Linux x86_64. B12 remains outside authorization.
 
 See the [task contract](../tasks/b11-quality.md) and [local test commands](../../../backend/README.md).
+
+AP-012 records human acceptance. [PR #5](https://github.com/adityacheruku/DAY/pull/5) merged at 36bcf4ba31f51700c39eb878c5451764d3691592 after matching the reviewed head. Fetched main contains an identical tree.
