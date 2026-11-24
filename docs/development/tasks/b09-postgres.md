@@ -14,3 +14,7 @@ AP-009 authorizes B09 after the reviewed B08 merge. Medium risk, Moderate reques
 Use a new unique Docker container per pytest session, the approved child manifest for Linux amd64 or arm64, loopback random port, random per-run password, tmpfs data, bounded Docker calls and connection waits. Check PostgreSQL server version, use a fresh connection per test and explicit transactions with synthetic temporary tables. Fixture teardown removes only its container on success and failure. Use local Docker socket only. Tests are explicit via the integration_tests path.
 
 Worker commits are confined to assigned files and are not pushed. No production DSN or data, domain tables, API or app behavior, migrations, frozen contract edits, cloud provisioning, CI or B10–B12. Save actual command results and limitations. B09 is delivered as an open PR after independent acceptance and awaits human merge approval.
+
+## Handoff
+
+The scoped fixture, dependency lock, guide and tests passed on Linux amd64. Quality verified repeatability, connection refusal and teardown on failure. See the [verification and review record](../reviews/b09-postgres.md). The PR is the stopping point pending human merge approval.
