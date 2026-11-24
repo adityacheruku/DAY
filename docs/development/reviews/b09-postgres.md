@@ -39,3 +39,5 @@ The independent reviewer accepted candidate f030f9f138de49376e9a225790fd79e46214
 The reviewer checked source boundaries, test isolation and transactions, precise container and anonymous volume cleanup, credential handling, pinned image metadata, lock scope and the newly locked PyPI artifact checksums. An independent read-only Docker query confirmed zero harness-labeled leftover containers. Tests exercise temporary-table and session isolation. Runtime coverage is Linux amd64 on Docker Engine 29.9.2. Recovery after SIGKILL or daemon failure remains a documented manual procedure.
 
 See the [setup guide](../../../backend/README.md). This is a disposable Linux test harness for Docker Engine 28+ and a local Unix socket. No production database or external database address is used.
+
+AP-010 records human acceptance. [PR #3](https://github.com/adityacheruku/DAY/pull/3) merged at 2f9e62cec67f87614d304d058115f7cf9947da86 with the approved head. The fetched remote main contained that head and an identical tree.
