@@ -1,6 +1,6 @@
 # Current phase status
 
-B06–B11 are human-accepted. PR #5 merged at 36bcf4ba31f51700c39eb878c5451764d3691592 after verifying mergeability and head 762272efcff76f24a357eef48105299ec5fa26eb. Fetched remote main contains the reviewed commit and identical tree. AP-012 authorizes B12 local integration review only. B12 local checks and independent review passed. The documentation PR awaits human acceptance.
+B06–B12 are human-accepted. Documentation PR #6 merged at ef069d48e6f398f83b9a9ff21362ceebe4e87da7 after verifying head 8d6a484c9419cfe510d5f8a8681578fd8d3beb6c, target main, clean merge state and no blocking checks. Fetched remote main contains the reviewed commit and identical tree. AP-013 authorizes B01 design review only.
 
 This file owns current authorization, blockers, next actions, and execution evidence. [Decision register](decision-register.md) owns decision status; [backlog](../development/task-backlog.md) owns task status. Manager updates these references at session exit.
 
@@ -35,7 +35,7 @@ Roles are logical, not a persistent scheduler. Historical Phase 2A evidence supp
 - [B10 verification and review](../development/reviews/b10-ci.md) records local passes and the hosted activation gate.
 - [B09 verification and review](../development/reviews/b09-postgres.md) completed on the isolated B09 branch. B09 has been accepted and merged.
 - [B08 verification and review](../development/reviews/b08-backend.md) completed on the isolated B08 branch.
-- [B07 verification and review](../development/reviews/b07-android.md) passed for the debug scaffold. Device testing remains unverified. B12 is authorized for the final local review.
+- [B07 verification and review](../development/reviews/b07-android.md) passed for the debug scaffold. Device testing remains unverified. B12 is accepted and merged.
 - Next session: read AGENTS, this file, register, backlog, recent changes/manifests and pending approvals. Do not treat a completed Phase 2A handoff as permission for Phase 2B.
 
 ## Post-acceptance smoke execution

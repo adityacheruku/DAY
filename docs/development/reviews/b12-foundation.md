@@ -55,3 +55,5 @@ Recommend a separate approval for a narrow B01 decision packet on guest capacity
 ## Independent review
 
 The distinct read-only reviewer /root/b12_independent accepted the B12 evidence for the documentation PR without blockers. The reviewer independently reran the 17 foundation tests, default test collection, all three APK metadata checks and actionlint. The reviewer confirmed merge ancestry and tree identity, verified the frozen checksum and source boundaries, and reconciled risks and the proposed next step against the decision register. The reviewer found the Quality worker log before its interrupted final report. The Manager corrected the attribution above and retained the duplicate clean rerun as confirmation.
+
+AP-013 records human acceptance. [PR #6](https://github.com/adityacheruku/DAY/pull/6) merged at ef069d48e6f398f83b9a9ff21362ceebe4e87da7 after checking the exact head, target main, clean merge state and absence of blocking checks. Fetched main contained the reviewed commit and identical tree.
