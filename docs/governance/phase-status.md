@@ -1,6 +1,6 @@
 # Current phase status
 
-B06–B11 are human-accepted. PR #5 merged at 36bcf4ba31f51700c39eb878c5451764d3691592 after verifying mergeability and head 762272efcff76f24a357eef48105299ec5fa26eb. Fetched remote main contains the reviewed commit and identical tree. AP-012 authorizes B12 local integration review only.
+B06–B11 are human-accepted. PR #5 merged at 36bcf4ba31f51700c39eb878c5451764d3691592 after verifying mergeability and head 762272efcff76f24a357eef48105299ec5fa26eb. Fetched remote main contains the reviewed commit and identical tree. AP-012 authorizes B12 local integration review only. B12 local checks and independent review passed. The documentation PR awaits human acceptance.
 
 This file owns current authorization, blockers, next actions, and execution evidence. [Decision register](decision-register.md) owns decision status; [backlog](../development/task-backlog.md) owns task status. Manager updates these references at session exit.
 
@@ -30,6 +30,7 @@ Roles are logical, not a persistent scheduler. Historical Phase 2A evidence supp
 - Phase 1 domain proposals D-007–D-014 and other open choices remain unapproved.
 - Human Phase 2A acceptance is recorded at AP-004. AP-005 permits only repository persistence and one documentation smoke test; no product-blocker resolution or feature work. GitHub access blocker was resolved by the user; private baseline and reviewed smoke output have been published and read back.
 - B06 is accepted. B07 follows the [toolchain baseline](../development/toolchain-baseline.md) and [B07 contract](../development/tasks/b07-android.md).
+- [B12 integration review](../development/reviews/b12-foundation.md) records the B06–B12 matrix, remaining gaps and proposed next scope. No implementation follow-on is authorized.
 - [B11 verification and review](../development/reviews/b11-quality.md) records structural checks, scaffold boundaries and the review correction.
 - [B10 verification and review](../development/reviews/b10-ci.md) records local passes and the hosted activation gate.
 - [B09 verification and review](../development/reviews/b09-postgres.md) completed on the isolated B09 branch. B09 has been accepted and merged.
