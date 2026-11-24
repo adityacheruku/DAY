@@ -14,3 +14,7 @@ AP-011 authorizes B11 after human acceptance and verified merge of B10. Medium r
 No frozen OpenAPI edits or external reference fetches. Target structure checks on malformed YAML, invalid document shape, duplicate operation IDs, invalid path parameters and unresolved local references. The checks do not implement or verify proposed API behavior. Verify repeatable runs in exact B06 tooling, default and optional dependency separation, and non-runtime Android boundary behavior. Existing CI workflows remain untouched. Do not set the enable flag or dispatch hosted jobs.
 
 Workers commit only assigned paths and do not push. No product code, identity, schema migrations, production deployment, B12 or extra spending. B11 ends at a reviewed PR awaiting human merge approval.
+
+## Handoff
+
+The final candidate passed 17 foundation tests twice, three APK metadata checks and the existing ten HTTP tests. Independent review closed B11-R1. See the [execution and review evidence](../reviews/b11-quality.md). The PR awaits human merge approval.
