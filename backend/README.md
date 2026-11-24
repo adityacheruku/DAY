@@ -65,7 +65,7 @@ Use the [Android setup guide](../android/README.md) to configure the approved JD
 From `backend/`, run:
 
 ```sh
-uv run --locked python -m pytest -W error ../android/tests
+uv run --locked python -B -m pytest -W error ../android/tests
 ```
 
 These checks inspect the built package, launcher, SDK levels and permissions without an emulator. Device startup and accessibility behavior require separate runtime checks. Both suites above are local commands. The CI activation gate is documented in the [B10 verification record](../docs/development/reviews/b10-ci.md).
