@@ -22,9 +22,9 @@ States: `draft → ready → in_progress → in_review → integrated → done`;
 | DAY-SMOKE-01 | One minimal session-entry checklist; Quality documentation worker | done | Actual one-commit/two-path isolated change, independent acceptance, fast-forward integration and push; [contract](tasks/smoke-01-checklist.md) |
 | DAY-SMOKE-REVIEW-01 | Separate review of actual worker change/evidence; Independent Reviewer | done | Distinct read-only review verified actual diff/allowlist/isolation/baseline, no actionable findings; [review contract](tasks/smoke-01-review.md) |
 
-## Phase 2B — B10 only authorized
+## Phase 2B — B11 only authorized
 
-B06–B09 are accepted. B10 is authorized under AP-010. All remaining tasks are `draft` and subject to G-11. The descriptions are planning contracts, not permission to write files. All exclude feature screens, product endpoints, domain migrations, live providers, paid resources, or production deployments. Expand a selected row using the [task template](../agents/task-template.md) before assignment; permitted file sets must then be exact, not inferred from role.
+B06–B10 are accepted. B11 is authorized under AP-011. All remaining tasks are `draft` and subject to G-11. The descriptions are planning contracts, not permission to write files. All exclude feature screens, product endpoints, domain migrations, live providers, paid resources, or production deployments. Expand a selected row using the [task template](../agents/task-template.md) before assignment; permitted file sets must then be exact, not inferred from role.
 
 | ID | One responsibility / owner / tier / risk | Dependencies | Proposed files / output and acceptance | Relevant future checks / review |
 | --- | --- | --- | --- | --- |
@@ -37,8 +37,8 @@ B06–B09 are accepted. B10 is authorized under AP-010. All remaining tasks are 
 | B07 | Minimal Android build scaffold; Android and Infrastructure; Moderate / Medium | AP-007/AP-008, accepted and merged | [B07 task contract](tasks/b07-android.md) | [Build results and independent review](reviews/b07-android.md) |
 | B08 | Minimal Python build/test scaffold; Backend, Infrastructure and Quality; Moderate / Medium | AP-008/AP-009, accepted and merged | [B08 contract](tasks/b08-backend.md) and [scaffold setup](../../backend/README.md) | [Locked setup, startup, HTTP tests and independent review](reviews/b08-backend.md) |
 | B09 | Disposable PostgreSQL harness; Data, Backend, Infrastructure and Quality; Moderate / Medium | AP-009/AP-010, accepted and merged | [Harness contract](tasks/b09-postgres.md) and [setup](../../backend/README.md) | [Connection, transactions, isolation, repeats, cleanup and review](reviews/b09-postgres.md) |
-| B10 | CI foundation; Infrastructure, Android, Backend and Quality; Moderate / Medium | AP-010, reviewed and awaiting merge | [CI task contract](tasks/b10-ci.md) | [Local checks, hosted activation gate and independent review](reviews/b10-ci.md) |
-| B11 | Foundation/contract checks; Quality; Moderate / Medium | B07/B08/B09; B04/B05 only for checks of revised specs | Test/quality support only; reproducible foundational checks, not claims of unbuilt auth/feature behavior | Negative schema cases and architecture/build boundaries; independent review |
+| B10 | CI foundation; Infrastructure, Android, Backend and Quality; Moderate / Medium | AP-010/AP-011, accepted and merged | [CI task contract](tasks/b10-ci.md) | [Local checks, hosted activation gate and independent review](reviews/b10-ci.md) |
+| B11 | Foundation and contract checks; Quality, Android, Backend and Infrastructure; Moderate / Medium | AP-011, authorized | Structural tests of frozen design and scaffold boundaries | Negative cases, repeatability and independent review |
 | B12 | Integrated foundation review; Independent Reviewer; High / High | All authorized foundation tasks complete; unresolved design items documented | Review evidence and handoff only; list unresolved blockers and exact phase outcomes | Re-run targeted checks, verify no features/live services; human handoff before next scope |
 
 B06–B10 and unaffected B11 checks must not gain artificial dependencies on adult-assurance or domain decisions. B01–B05 can finish proposals while decisions remain blocked, but dependent product implementation cannot start. For B03/B02 concurrent work, use distinct proposal files and explicit ownership; otherwise serialize the shared Identity worker. B07/B08 may run concurrently with disjoint scopes.

@@ -36,3 +36,5 @@ Checks did not change application source, dependency locks, Android configuratio
 The independent reviewer accepted the integrated candidate and evidence with no actionable findings. The reviewer independently validated syntax, official action release tags and inputs, job gates and permissions, cache and credential boundaries, the local Docker probe and cleanup signals, and the source and contract diff. Review was read-only and separate from implementation.
 
 See the [task contract](../tasks/b10-ci.md). B10 awaits human approval before merge. B11 and B12 remain unstarted.
+
+AP-011 records human acceptance. [PR #4](https://github.com/adityacheruku/DAY/pull/4) merged at 95dd0ef87cc7e1b1845778c4b84f7cb6e19b1840. The fetched remote main contained the approved head and identical tree. Android, backend and frozen OpenAPI matched the pre-B10 baseline. This merge schedules no jobs and does not authorize CI activation.

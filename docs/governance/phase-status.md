@@ -1,6 +1,6 @@
 # Current phase status
 
-B07–B09 are human-accepted. PR #3 merged at 2f9e62cec67f87614d304d058115f7cf9947da86 after verifying mergeability and reviewed head f4749f47cf6158c9cd27331a1c4ef79717072b53. Fetched remote main contains the reviewed head and an identical tree. AP-010 authorizes B10 only. The CI workflows passed local validation and independent review. The B10 PR awaits human merge approval. Hosted jobs were not dispatched because included quota could not be verified.
+B07–B10 are human-accepted. PR #4 merged at 95dd0ef87cc7e1b1845778c4b84f7cb6e19b1840 after verifying mergeability and head 3f73a96dc94c0c34588150e90cc15b0a01d726b3. Fetched main contains the reviewed commit and identical tree. Android, backend and OpenAPI were byte-identical to the pre-B10 baseline. AP-011 authorizes B11 only and does not authorize hosted CI activation.
 
 This file owns current authorization, blockers, next actions, and execution evidence. [Decision register](decision-register.md) owns decision status; [backlog](../development/task-backlog.md) owns task status. Manager updates these references at session exit.
 
@@ -33,7 +33,7 @@ Roles are logical, not a persistent scheduler. Historical Phase 2A evidence supp
 - [B10 verification and review](../development/reviews/b10-ci.md) records local passes and the hosted activation gate.
 - [B09 verification and review](../development/reviews/b09-postgres.md) completed on the isolated B09 branch. B09 has been accepted and merged.
 - [B08 verification and review](../development/reviews/b08-backend.md) completed on the isolated B08 branch.
-- [B07 verification and review](../development/reviews/b07-android.md) passed for the debug scaffold. Device testing remains unverified. B11–B12 require separate authorization.
+- [B07 verification and review](../development/reviews/b07-android.md) passed for the debug scaffold. Device testing remains unverified. B12 requires separate authorization.
 - Next session: read AGENTS, this file, register, backlog, recent changes/manifests and pending approvals. Do not treat a completed Phase 2A handoff as permission for Phase 2B.
 
 ## Post-acceptance smoke execution
