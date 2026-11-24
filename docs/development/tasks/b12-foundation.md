@@ -12,3 +12,7 @@ AP-012. High review capability requested with inherited execution. Verify integr
 | Independent Reviewer | /workspace/day-b12 | Read-only examination of source and evidence, findings and correction closure. |
 
 Inputs include AGENTS, the phase and decision records, backlog, B06 toolchain and B07–B11 evidence. Each worker reports actual commands, outputs and scope limits. Manager confirms exact remote refs, integrated ancestry and frozen API hash and publishes the completed independent review in an unmerged documentation PR. No app, workflow, contract or source changes, domain implementation, paid work, hosted dispatch or future-stage authorization.
+
+## Handoff
+
+The four local suites passed 35 distinct cases on the integrated source revision. Read-only independent review verified the final evidence and noted an attribution correction for the interrupted Quality report, now closed. See the [B12 evidence and acceptance matrix](../reviews/b12-foundation.md). Stop for human acceptance.
