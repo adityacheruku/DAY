@@ -1,6 +1,6 @@
 # Current phase status
 
-B07–B09 are human-accepted. PR #3 merged at 2f9e62cec67f87614d304d058115f7cf9947da86 after verifying mergeability and reviewed head f4749f47cf6158c9cd27331a1c4ef79717072b53. Fetched remote main contains the reviewed head and an identical tree. AP-010 authorizes B10 only.
+B07–B09 are human-accepted. PR #3 merged at 2f9e62cec67f87614d304d058115f7cf9947da86 after verifying mergeability and reviewed head f4749f47cf6158c9cd27331a1c4ef79717072b53. Fetched remote main contains the reviewed head and an identical tree. AP-010 authorizes B10 only. The CI workflows passed local validation and independent review. The B10 PR awaits human merge approval. Hosted jobs were not dispatched because included quota could not be verified.
 
 This file owns current authorization, blockers, next actions, and execution evidence. [Decision register](decision-register.md) owns decision status; [backlog](../development/task-backlog.md) owns task status. Manager updates these references at session exit.
 
@@ -30,6 +30,7 @@ Roles are logical, not a persistent scheduler. Historical Phase 2A evidence supp
 - Phase 1 domain proposals D-007–D-014 and other open choices remain unapproved.
 - Human Phase 2A acceptance is recorded at AP-004. AP-005 permits only repository persistence and one documentation smoke test; no product-blocker resolution or feature work. GitHub access blocker was resolved by the user; private baseline and reviewed smoke output have been published and read back.
 - B06 is accepted. B07 follows the [toolchain baseline](../development/toolchain-baseline.md) and [B07 contract](../development/tasks/b07-android.md).
+- [B10 verification and review](../development/reviews/b10-ci.md) records local passes and the hosted activation gate.
 - [B09 verification and review](../development/reviews/b09-postgres.md) completed on the isolated B09 branch. B09 has been accepted and merged.
 - [B08 verification and review](../development/reviews/b08-backend.md) completed on the isolated B08 branch.
 - [B07 verification and review](../development/reviews/b07-android.md) passed for the debug scaffold. Device testing remains unverified. B11–B12 require separate authorization.

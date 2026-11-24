@@ -14,3 +14,7 @@ AP-010 authorizes B10 only after the reviewed B09 merge. Medium risk, Moderate c
 GitHub billing and Actions administration reads are unavailable to the integration. All three workflows are manual dispatch only and require the repository variable DAY_CI_ENABLED=true and the trusted main ref. Use a standard GitHub-hosted Ubuntu 24.04 runner. Neither PR creation nor merge schedules these checks. Do not enable or dispatch during B10 without no-additional-cost evidence. Use workflow contents read permission only, no persisted checkout credentials, secrets, deployment, external services or shared caches. PostgreSQL requires a separate disposable hosted VM with local Docker Engine 28+, Linux amd64 and exact B09 child digest. Skip when the probe finds an unsuitable runner and report why. Fail real setup/test problems once the probe succeeds.
 
 Only assigned files may be committed by workers. Workers do not push. Manager records actual local and GitHub-hosted outcomes separately, checks frozen OpenAPI and unchanged app sources, integrates reviewed changes and opens the B10 PR without merging. No B11/B12, migrations, new product code or recurring paid resources.
+
+## Handoff
+
+Three gated workflows passed local static and subsystem checks. Independent review accepted the candidate without findings. See the [local and hosted result record](../reviews/b10-ci.md). The PR awaits human merge approval, and hosted dispatch awaits verified quota or explicit spending authorization.
