@@ -54,7 +54,8 @@ No worker grants human approvals. Manager records evidence and changes status on
 | D-036 | Approved | Human acceptance and integration of B11 | AP-012. Verified [PR #5](https://github.com/adityacheruku/DAY/pull/5) exact head, mergeability, ancestry and identical fetched tree. B12 review alone is authorized. |
 | D-037 | Approved | Human acceptance and integration of B12 | AP-013. Verified [PR #6](https://github.com/adityacheruku/DAY/pull/6) head, base, clean merge state, ancestry and identical fetched tree. B01 proposal work alone is authorized. |
 | D-038 | Approved | B01-1 through B01-7 for MVP 0.1, including explicit withdrawal confirmation | AP-014, [PR #7 approval comment](https://github.com/adityacheruku/DAY/pull/7#issuecomment-7135542565). Scope is recorded in the [accepted packet](../product/decisions/b01-meetup-rules.md). |
-| D-039 | Approved | B01-S1 implementation and reviewed unmerged PR | AP-015; exactly the two executable paths in the [implementation contract](../development/tasks/b01-s1-implementation.md), required tests and governance records. Human acceptance and merge remain pending; no additional product decisions. |
+| D-039 | Approved | B01-S1 implementation and reviewed unmerged PR | AP-015; exactly the two executable paths in the [implementation contract](../development/tasks/b01-s1-implementation.md), required tests and governance records. Human acceptance and merge subsequently completed under AP-016; no additional product decisions. |
+| D-040 | Approved | Human acceptance and integration of B01-S1 | AP-016; PR #8 exact-head conditions verified, merged at b296199c9cf7a235f77f261547991f7923278022 with identical fetched tree. Next proposal preparation only; implementation remains gated. |
 
 ## Specific supersessions and conflict resolution
 

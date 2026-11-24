@@ -26,3 +26,7 @@ Implement and verify every acceptance row in approved proposal. Data review prec
 ## Worker completion and integration
 
 Backend commit 47ab6eb and Quality commit bb15d129d8bfec81cc52a8368191e7134c837c3a each changed only the exclusive assigned file; clean handoffs transferred ownership to Manager. Data reviewed both before integration with no findings. Manager cherry-picked them as 5325b5e and dee56a8; targeted 119 and full default backend 129 tests passed. See [persisted verification](../reviews/b01-s1.md). Distinct independent review accepted candidate 62da5fc after verified closure of governance formatting finding B01-R1. Acceptance and merge remain pending; see the review record for independently repeated checks.
+
+## Human acceptance and merge — AP-016
+
+User accepted B01-S1 on 2026-11-24. Manager verified PR #8 exact head 5807f306b1804a20620417ffe14028619f0a3423, unchanged main a8d256cf6a4efcb8e7f4b4e53bb4dae8d23ed289 and clean merge state, then merged at b296199c9cf7a235f77f261547991f7923278022. Fetched remote main contains the reviewed head and identical tree; frozen OpenAPI checksum unchanged. B01-S1 is done and accepted. Earlier pending-acceptance text records the pre-acceptance handoff. Next proposal only is authorized.
