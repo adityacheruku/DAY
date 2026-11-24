@@ -1,6 +1,6 @@
 # B01 meetup rules decision packet
 
-AP-013 authorizes documentation and design only. High review capability requested with inherited execution. The Manager owns this contract, integrated decision packet, and shared governance status. Product rules remain proposals pending human approval.
+AP-013 authorizes documentation and design only. High review capability requested with inherited execution. The Manager owns this contract, integrated decision packet, and shared governance status. AP-014 subsequently approved all seven product rules.
 
 | Role | Isolated worktree | Scope |
 | --- | --- | --- |
@@ -13,4 +13,4 @@ Inputs are the decision register, product requirements, workflows, database desi
 
 ## Handoff
 
-The [decision packet](../../product/decisions/b01-meetup-rules.md) reconciles the independent Backend and Data proposals and the proposed Quality acceptance cases. Independent review verified the cancellation clarification and found no open issues. All choices await human decisions.
+The [decision packet](../../product/decisions/b01-meetup-rules.md) reconciles the independent Backend and Data proposals and the proposed Quality acceptance cases. Independent review verified the cancellation clarification and found no open issues. All seven rules were approved for MVP 0.1 in the [PR #7 approval comment](https://github.com/adityacheruku/DAY/pull/7#issuecomment-7135542565), including the explicit withdrawal-confirmation acceptance case. PR #7 merged after verification. [B01-S1](b01-request-transitions-proposal.md) is a separate proposal.

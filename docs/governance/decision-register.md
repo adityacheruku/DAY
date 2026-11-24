@@ -21,15 +21,15 @@ No worker grants human approvals. Manager records evidence and changes status on
 | D-003 | Approved | Name and age are the only publicly visible user profile attributes; no profile photo | AP-001; Identity/Android; source/update semantics blocked at D-021. IDs and meetup data are not displayed profile traits. Phone/verification/Google/session data stay private. |
 | D-004 | Approved | Google sign-in and mobile OTP login; every account, including Google users, must verify a mobile number | AP-001; Identity; replaces exclusivity/no-phone assumptions. Details are D-022/D-023. OTP proves temporary number control, not adulthood or legal identity. |
 | D-005 | Approved | No face recognition/verification, biometric onboarding, profile pictures, or gender inference; no additional personal information without the applicable gate | AP-001; all roles; no DOB, documents, or external age service inferred. |
-| D-006 | Approved | MVP 0.1 posts, expression of interest, organizer approval/decline, simple minimal UI; no tickets/payments/advanced matching | AP-001; Manager; preserve exclusions. Notes/discussion remain a Phase 1 proposal D-013. |
-| D-007 | Proposed | One guest per interest request | Phase 1 scope/workflows; Manager prepares B01 recommendation; human decision before domain implementation. |
-| D-008 | Proposed | Companion capacity excludes host | Phase 1 scope/workflows; retain recommendation; B01. |
-| D-009 | Proposed | Capacity range 1–10 | Phase 1 schema/contract; not an approved numeric limit; B01. |
-| D-010 | Proposed | One lifetime request per guest/plan, no resubmission | Phase 1 unique key/lifecycle; B01 must explicitly decide before schema/feature work. |
-| D-011 | Proposed | Movie, theatre, and start instant immutable after creation | Phase 1 ADR 0005; preserve proposal; B01. |
-| D-012 | Proposed | Read-only transitions/discussion from start instant; cancelled history retained | Phase 1 ADR 0005/workflows; B01. |
-| D-013 | Proposed | Guest list, meetup notes, and discussion private to host/current approved guests; polling coordination | Phase 1 ADR 0007; B01 confirms MVP inclusion and access boundaries. D-003 does not make guest membership publicly discoverable. |
-| D-014 | Proposed | Hosts enter showtime; no screening-availability guarantee | Phase 1 workflows; B01 product decision; clearly communicate limits if adopted. |
+| D-006 | Approved | MVP 0.1 posts, expression of interest, organizer approval/decline, simple minimal UI; no tickets/payments/advanced matching | AP-001; Manager; preserve exclusions. D-013 scopes first-slice visibility and defers notes/discussion. |
+| D-007 | Approved | One seat per non-organizer request; only approval occupies a seat | AP-014, B01-1. |
+| D-008 | Approved | Capacity excludes the organizer | AP-014, B01-1. |
+| D-009 | Approved | Guest capacity is an integer from 1 through 10 | AP-014, B01-1. |
+| D-010 | Approved | One lifetime request per guest and plan; declined and withdrawn requests cannot reopen or be resubmitted | AP-014, B01-2/B01-4. Require explicit withdrawal confirmation that resubmission for the same plan is impossible. Retention remains D-019. |
+| D-011 | Approved | Organizer, movie, theatre and start are fixed after creation | AP-014, B01-5. Reschedule by cancel and recreate without transferring requests. |
+| D-012 | Approved | Close fresh participation changes on cancellation or at start; retain authorized history | AP-014, B01-4/B01-5. Own pending or approved requests can be withdrawn while open. Current-state authorized retries are no-ops. |
+| D-013 | Approved | Organizer sees plan requests; requesters see their own; permitted summary viewers see capacity and availability | AP-014, B01-7. Peer rosters, notes and discussion are deferred. Reconcile historical projections and coordination paths before transport work. |
+| D-014 | Approved | Organizer enters theatre-local screening time mapped to UTC; screening and tickets are unguaranteed | AP-014, B01-5. |
 | D-015 | Deferred | Movie/theatre/showtime source, accuracy, licensing, catalog operations, launch region | Manager/Backend; decide before catalog/product implementation; no external catalog integration now. |
 | D-016 | Deferred | Android production package ID, signing metadata, physical Gradle module layout and dependencies beyond the B06 set | Android/Infrastructure; decide when needed in separately authorized work. B06 selections and provisional SDK floor are recorded at D-030. |
 | D-017 | Deferred | Cloud provider/region, recovery/sizing targets, rate-limit capability, paid resources | Infrastructure; provider-neutral Phase 1 design only; AP-002 prohibits provisioning; paid/deploy gates apply. |
@@ -39,7 +39,7 @@ No worker grants human approvals. Manager records evidence and changes status on
 | D-021 | Blocked | Public age provenance, accuracy/update semantics, minimal private representation | B02; Identity/Data; depends on D-020 decision and applicable data/exposure gates. No DOB or new wire fields chosen in Phase 2A. |
 | D-022 | Blocked | Revised Google/OTP/phone-required onboarding, session/access states, linking, recovery, phone change/recycled numbers | B03→B04→B05; Identity/Backend/Data; old Google exchange cannot grant product access by itself. No automatic account merge or identity-proof assumption. |
 | D-023 | Deferred | OTP provider, countries, expiration, single-use/retry/resend rules, enumeration/cost controls, secret/retention design | Identity/Infrastructure via B03; actual provider/spending requires its gate. No new wire contract in Phase 2A. |
-| D-024 | Approved | Preserve capacity correctness and prevent conflicting transitions; server authorization is authoritative | AP-001 role/quality requirements; Data/Backend. Exact numeric/lifecycle choices above remain Proposed; existing transaction design is preserved, not blanket-approved. |
+| D-024 | Approved | Capacity integrity, serialized mutations per plan and authoritative server-side actor checks | AP-001/AP-014, B01-3/B01-6. Approve or decline pending explicitly. Reject new interest and approvals while full; keep existing pending and allow declines. Capacity edits require the current version before closure and cannot reduce capacity below occupancy. The packet records the approved lock strategy for separately authorized persistence design. |
 | D-025 | Proposed | Other unsuperseded Phase 1 ADR details, REST/error/session TTL/retry/timezone/locking choices | ADR 0001–0007 remain Proposed. Preserve as baseline recommendations; specialist review before dependent implementation. |
 | D-026 | Approved | Phase 2A logical roles, task contracts, risk reviews, session memory, and approval gates | AP-001/AP-002; Manager; operational evidence must distinguish intended system from tested scope. |
 | D-027 | Approved | Annotate/defer outdated contracts; Phase 2B proposed as build/test foundation only | AP-003; Manager; frozen OpenAPI. AP-006 separately authorizes B06 alone. |
@@ -53,6 +53,7 @@ No worker grants human approvals. Manager records evidence and changes status on
 | D-035 | Approved | Human acceptance and integration of B10, with hosted CI activation gated | AP-011. Verified [PR #4](https://github.com/adityacheruku/DAY/pull/4) exact head, mergeability, ancestry and identical remote tree. Keep DAY_CI_ENABLED disabled or unset. B11 alone is authorized. |
 | D-036 | Approved | Human acceptance and integration of B11 | AP-012. Verified [PR #5](https://github.com/adityacheruku/DAY/pull/5) exact head, mergeability, ancestry and identical fetched tree. B12 review alone is authorized. |
 | D-037 | Approved | Human acceptance and integration of B12 | AP-013. Verified [PR #6](https://github.com/adityacheruku/DAY/pull/6) head, base, clean merge state, ancestry and identical fetched tree. B01 proposal work alone is authorized. |
+| D-038 | Approved | B01-1 through B01-7 for MVP 0.1, including explicit withdrawal confirmation | AP-014, [PR #7 approval comment](https://github.com/adityacheruku/DAY/pull/7#issuecomment-7135542565). Scope is recorded in the [accepted packet](../product/decisions/b01-meetup-rules.md). |
 
 ## Specific supersessions and conflict resolution
 
@@ -63,4 +64,4 @@ No worker grants human approvals. Manager records evidence and changes status on
 | S-003 | Superseded | ADR 0007's blanket no-phone-collection clause and identity design without mobile verification | D-004 authorizes private phone handling needed for verification. Other personal-data exclusions survive. Schema redesign deferred. |
 | S-004 | Superseded | Name-only public profile proposal and incomplete UserSummary/Profile/user-table projections | D-003 requires public name+age; D-021 blocks exact representation. Existing YAML is frozen historical design, not an acceptable revised MVP contract. |
 
-Register entries are decision-complete about current authority, not assertions that unresolved product designs are complete. The [reviewed B01 packet](../product/decisions/b01-meetup-rules.md) presents proposed choices relating to D-007–D-014 and D-024. Those proposal statuses remain unchanged pending human approval. B02–B05 and implementation require separate authority.
+AP-014 approves the seven B01 rules and authorizes proposal preparation. Implementation, frozen OpenAPI revision, identity and persistence require separate authorization. D-020–D-023 and unrelated deferred decisions retain their individual statuses.
