@@ -95,7 +95,9 @@ def test_unavailable_postgres_fails_with_connection_refused(
         reserved_port.bind(("127.0.0.1", 0))
         port = reserved_port.getsockname()[1]
 
-        with pytest.raises(psycopg.OperationalError, match="(?i)connection refused"):
+        with pytest.raises(
+            psycopg.OperationalError, match="(?i)connection refused"
+        ) as error:
             with psycopg.connect(
                 host="127.0.0.1",
                 hostaddr="127.0.0.1",
@@ -107,3 +109,6 @@ def test_unavailable_postgres_fails_with_connection_refused(
                 sslmode="disable",
             ):
                 pytest.fail("A bound, non-listening socket must not accept PostgreSQL")
+
+        assert "127.0.0.1" in str(error.value)
+        assert f"port {port}" in str(error.value)
