@@ -22,9 +22,9 @@ States: `draft → ready → in_progress → in_review → integrated → done`;
 | DAY-SMOKE-01 | One minimal session-entry checklist; Quality documentation worker | done | Actual one-commit/two-path isolated change, independent acceptance, fast-forward integration and push; [contract](tasks/smoke-01-checklist.md) |
 | DAY-SMOKE-REVIEW-01 | Separate review of actual worker change/evidence; Independent Reviewer | done | Distinct read-only review verified actual diff/allowlist/isolation/baseline, no actionable findings; [review contract](tasks/smoke-01-review.md) |
 
-## Phase 2B — B06 only authorized
+## Phase 2B — B07 only authorized
 
-B06 is complete under AP-006. All other tasks below are `draft` and subject to G-11. The descriptions are planning contracts, not permission to write files. All exclude feature screens, product endpoints, domain migrations, live providers, paid resources, or production deployments. Expand a selected row using the [task template](../agents/task-template.md) before assignment; permitted file sets must then be exact, not inferred from role.
+B06 is accepted. B07 is authorized under AP-007. All remaining tasks are `draft` and subject to G-11. The descriptions are planning contracts, not permission to write files. All exclude feature screens, product endpoints, domain migrations, live providers, paid resources, or production deployments. Expand a selected row using the [task template](../agents/task-template.md) before assignment; permitted file sets must then be exact, not inferred from role.
 
 | ID | One responsibility / owner / tier / risk | Dependencies | Proposed files / output and acceptance | Relevant future checks / review |
 | --- | --- | --- | --- | --- |
@@ -34,7 +34,7 @@ B06 is complete under AP-006. All other tasks below are `draft` and subject to G
 | B04 | Revised OpenAPI proposal; Backend; High / High | Reviewed B02/B03 decisions, contract-change authorization | docs/api only; reviewed identity/profile shapes and authorization/error cases, no endpoints implemented | Full contract/reference/schema checks where available; Identity+Reviewer; resolve frozen/incomplete status through explicit approval |
 | B05 | Revised database design proposal; Data; High / High | B04 plus relevant B01–B03 decisions | docs/data only; constraints/transactions/identity privacy mapping, no migrations | Contract-to-data traceability and concurrency review; required approvals before new collection/invariants |
 | B06 | Toolchain baseline; Android, Backend and Infrastructure; Moderate / Medium | AP-006, done | [Toolchain specification](toolchain-baseline.md) and [task contract](tasks/b06-toolchain.md) | [Independent review and verification](reviews/b06-toolchain.md) |
-| B07 | Minimal Android build scaffold; Android; Moderate / Medium | B06 | android/ only; compile-ready structural baseline, no feature screens or onboarding | Relevant build/lint/minimal boundary checks; independent review |
+| B07 | Minimal Android build scaffold; Android and Infrastructure; Moderate / Medium | AP-007, reviewed and awaiting merge | [B07 task contract](tasks/b07-android.md) | [Build results and independent review](reviews/b07-android.md) |
 | B08 | Minimal Python build/test scaffold; Backend; Moderate / Medium | B06 | backend/ only; package/test tooling with no product endpoints | Import/lint/test harness checks; independent review |
 | B09 | Disposable PostgreSQL harness; Data; Moderate / Medium | B06/B08 | Backend test-support only; ephemeral local DB and synthetic fixtures, no domain migrations or paid DB | Start/cleanup/repeatability verification with PostgreSQL; independent review |
 | B10 | Build/static/test CI; Infrastructure; Moderate / Medium | B07/B08/B09 | CI configuration only, no deployment, real secrets, providers or paid service commitments | Validate workflow structure and available local commands; independent review |

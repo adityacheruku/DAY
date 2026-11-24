@@ -4,7 +4,7 @@
 
 ## Stack and module boundaries
 
-Proposed baseline: Kotlin, Jetpack Compose with Material 3, AndroidX ViewModel, coroutines and Flow, Hilt dependency injection, Retrofit/OkHttp transport, Kotlin serialization, Room for public cached data, and DataStore for non-sensitive preferences. The [B06 toolchain baseline](../development/toolchain-baseline.md) selects build versions and the SDK levels. Dependency locking and build verification belong to authorized scaffolding. No Gradle project exists yet.
+Proposed baseline: Kotlin, Jetpack Compose with Material 3, AndroidX ViewModel, coroutines and Flow, Hilt dependency injection, Retrofit/OkHttp transport, Kotlin serialization, Room for public cached data, and DataStore for non-sensitive preferences. The [B06 toolchain baseline](../development/toolchain-baseline.md) selects build versions and the SDK levels. The [B07 Android scaffold](../../android/README.md) provides a single app module and a static Day launcher. Its build evidence is recorded in the [B07 verification report](../development/reviews/b07-android.md).
 
 Clean Architecture separates framework-free domain contracts and use cases from data repositories and Compose presentation. MVVM governs presentation: a ViewModel accepts user intents, invokes use cases, and exposes an immutable `StateFlow` of state. Compose renders state and sends events. Navigation effects and transient notices use an explicitly consumed effect mechanism; credentials never enter UI state or navigation arguments.
 
