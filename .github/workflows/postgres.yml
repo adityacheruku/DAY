@@ -1,0 +1,103 @@
+name: PostgreSQL integration verification
+
+'on':
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    if: ${{ vars.DAY_CI_ENABLED == 'true' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check for isolated local Docker
+        id: docker
+        shell: bash
+        env:
+          DAY_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          skip() {
+            printf 'PostgreSQL skipped: %s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+
+          if [[ "$DAY_RUNNER_ENVIRONMENT" != github-hosted ]]; then
+            skip 'a disposable GitHub-hosted runner is required'
+          fi
+
+          unset DOCKER_CONTEXT DOCKER_HOST
+          if ! server=$(timeout 15s docker --host unix:///var/run/docker.sock info \
+            --format '{{.OSType}} {{.Architecture}} {{.ServerVersion}}' 2>/dev/null); then
+            skip 'the local Docker Unix socket is unavailable'
+          fi
+
+          read -r os architecture version <<< "$server"
+          major=${version%%.*}
+          if [[ "$os" != linux || ! "$architecture" =~ ^(x86_64|amd64)$ || ! "$major" =~ ^[0-9]+$ ]] || (( major < 28 )); then
+            skip 'Linux amd64 with Docker Engine 28 or newer is required'
+          fi
+
+          existing=$(timeout 15s docker --host unix:///var/run/docker.sock container ls \
+            --all --quiet --filter label=day.test.postgres)
+          if [[ -n "$existing" ]]; then
+            skip 'the local Docker daemon already contains Day test containers'
+          fi
+
+          printf 'ready=true\n' >> "$GITHUB_OUTPUT"
+
+      - name: Check out Day
+        if: steps.docker.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pinned uv
+        if: steps.docker.outputs.ready == 'true'
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.9'
+          enable-cache: false
+
+      - name: Pull the approved PostgreSQL image
+        if: steps.docker.outputs.ready == 'true'
+        shell: bash
+        run: |
+          unset DOCKER_CONTEXT DOCKER_HOST
+          timeout 180s docker --host unix:///var/run/docker.sock pull --platform linux/amd64 \
+            docker.io/library/postgres@sha256:8d174ddfb292f26b6ec8d97f55d944ccab547fa8bfe9e4fd3c24afdc819ee423
+
+      - name: Run locked PostgreSQL integration tests
+        id: integration-tests
+        if: steps.docker.outputs.ready == 'true'
+        working-directory: backend
+        env:
+          UV_MANAGED_PYTHON: 'true'
+        shell: bash
+        run: |
+          uv --version
+          uv python install 3.12.16
+          uv lock --check
+          uv sync --locked --group postgres
+          uv run --locked --group postgres python --version
+          uv run --locked --group postgres python -m pytest -W error integration_tests
+
+      - name: Report integration and fixture cleanup
+        if: always() && steps.docker.outputs.ready == 'true'
+        shell: bash
+        env:
+          DAY_TEST_OUTCOME: ${{ steps.integration-tests.outcome }}
+        run: |
+          printf 'PostgreSQL integration step: %s\n' "$DAY_TEST_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          unset DOCKER_CONTEXT DOCKER_HOST
+          if ! remaining=$(timeout 15s docker --host unix:///var/run/docker.sock container ls \
+            --all --quiet --filter label=day.test.postgres); then
+            printf 'PostgreSQL cleanup: could not inspect the local Docker socket.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [[ -n "$remaining" ]]; then
+            printf 'PostgreSQL cleanup: fixture containers remain.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          printf 'PostgreSQL cleanup: zero fixture containers remain.\n' >> "$GITHUB_STEP_SUMMARY"
