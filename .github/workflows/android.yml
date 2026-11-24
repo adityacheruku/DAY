@@ -1,0 +1,53 @@
+name: Android build verification
+
+'on':
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ vars.DAY_CI_ENABLED == 'true' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out Day
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the pinned Linux x64 JDK
+        shell: bash
+        run: |
+          test "$(uname -m)" = x86_64
+          archive="$RUNNER_TEMP/day-temurin-17.tar.gz"
+          jdk="$RUNNER_TEMP/day-temurin-17"
+          curl --fail --show-error --silent --location --retry 3 --max-time 150 \
+            --proto '=https' --proto-redir '=https' --output "$archive" \
+            'https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz'
+          printf '%s  %s\n' '0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4' "$archive" | sha256sum --check --strict
+          mkdir -p "$jdk"
+          tar -xzf "$archive" -C "$jdk" --strip-components=1
+          printf 'JAVA_HOME=%s\n' "$jdk" >> "$GITHUB_ENV"
+          printf '%s\n' "$jdk/bin" >> "$GITHUB_PATH"
+          "$jdk/bin/java" -version
+
+      - name: Install approved Android SDK packages
+        shell: bash
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(command -v sdkmanager)"
+          fi
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses < <(yes) > /dev/null
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-36' 'build-tools;35.0.0'
+
+      - name: Verify wrapper, resolve dependencies, build and lint
+        working-directory: android
+        shell: bash
+        run: |
+          printf '%s  %s\n' '81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f' 'gradle/wrapper/gradle-wrapper.jar' | sha256sum --check --strict
+          ./gradlew --no-daemon --version
+          ./gradlew --no-daemon :app:dependencies --configuration debugRuntimeClasspath
+          ./gradlew --no-daemon :app:assembleDebug :app:lintDebug
