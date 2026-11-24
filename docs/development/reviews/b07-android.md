@@ -33,3 +33,5 @@ The combined retry reported `BUILD SUCCESSFUL in 2m 50s` and 51 executed tasks. 
 The independent reviewer accepted the implementation and build evidence for the PR with no blocking findings or code corrections. The reviewer compared the launchers and wrapper with upstream, verified the build log, SDK checksums and APK signature, and checked scope and the manifest. Keep the approved Gradle and BOM pins. The launcher icon is a release-preparation item. Before sensitive persistence, review Android 12+ transfer and backup rules. The source uses `allowBackup=false`, which does not universally disable device transfers. The four lint warnings remain visible.
 
 The [task contract](../tasks/b07-android.md) records the scope. The [Android setup guide](../../../android/README.md) records reproducible commands. Build outputs and local debug keys remain local.
+
+Human acceptance under AP-008 was followed by a conditional merge of [PR #1](https://github.com/adityacheruku/DAY/pull/1). The fetched remote main at cddf3910d266bcc84fad3df64f2dc955540c8be6 contains the reviewed head and identical Android files.
