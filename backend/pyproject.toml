@@ -12,6 +12,9 @@ dev = [
     "httpx2==2.16.2",
     "pytest==9.2.0",
 ]
+postgres = [
+    "psycopg[binary]==3.3.9",
+]
 
 [tool.uv]
 package = false
