@@ -20,12 +20,12 @@ The [toolchain baseline](../docs/development/toolchain-baseline.md) records the 
 
 ## Opt-in PostgreSQL integration tests
 
-The ordinary HTTP suite above runs without Docker or the PostgreSQL dependency group. The integration suite uses Docker on a local Linux server through the fixed Unix socket `/var/run/docker.sock`. Use a Docker CLI account that already has access to that socket.
+The ordinary HTTP suite above runs without Docker or the PostgreSQL dependency group. The integration suite requires Docker Engine 28 or newer for localhost port isolation and uses a local Linux server through the fixed Unix socket `/var/run/docker.sock`. Use a Docker CLI account that already has access to that socket.
 
 Check the Docker server architecture and pre-pull its pinned PostgreSQL 17.12 image. Use the server architecture even if the shell reports a different architecture.
 
 ```sh
-docker --host unix:///var/run/docker.sock info --format '{{.OSType}}/{{.Architecture}}'
+docker --host unix:///var/run/docker.sock info --format '{{.OSType}}/{{.Architecture}} {{.ServerVersion}}'
 
 # Linux amd64 (x86_64)
 docker --host unix:///var/run/docker.sock pull --platform linux/amd64 \
@@ -43,6 +43,6 @@ uv sync --locked --group postgres
 uv run --locked --group postgres pytest integration_tests
 ```
 
-Each pytest session starts a uniquely named container with `--pull=never`, a Docker-assigned port bound to `127.0.0.1`, and database storage in tmpfs. The fixture generates disposable credentials and uses synthetic test data. Run it without a DSN. Docker calls and readiness waits are bounded. Teardown stops and removes the session's container when pytest can finish cleanup.
+Each pytest session creates a uniquely named and labeled container with `--pull=never`, a Docker-assigned port bound to `127.0.0.1`, and database storage in tmpfs, then starts it separately. The fixture generates disposable credentials and uses synthetic test data. Run it without a DSN. Docker calls and readiness waits are bounded. Teardown matches the exact container name and session label, then force-removes that container and its anonymous volumes.
 
-If startup fails, check socket access, the server architecture and the matching pre-pull. If a test process is forcibly terminated or its cleanup fails, use `docker --host unix:///var/run/docker.sock ps -a` to identify and verify the exact container name from that run, then remove that container alone with `docker --host unix:///var/run/docker.sock rm -f "$test_container_name"` after setting `test_container_name` to that name.
+If startup fails, check socket access, the server version, the architecture and the matching pre-pull. If a test process is forcibly terminated or cleanup fails, list test containers with `docker --host unix:///var/run/docker.sock ps -a --filter label=day.test.postgres`. Set `test_container_name` to the exact name from the interrupted run and verify that the matching container's `day.test.postgres` label equals that name. Remove that container alone with `docker --host unix:///var/run/docker.sock rm -f -v "$test_container_name"`.
