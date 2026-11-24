@@ -87,7 +87,10 @@ def test_fresh_connections_isolate_temporary_tables(postgres_server) -> None:
             ).fetchone() == (None,)
 
 
-def test_unavailable_postgres_fails_with_connection_refused() -> None:
+def test_unavailable_postgres_fails_with_connection_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("PGSERVICE", raising=False)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reserved_port:
         reserved_port.bind(("127.0.0.1", 0))
         port = reserved_port.getsockname()[1]
@@ -95,6 +98,7 @@ def test_unavailable_postgres_fails_with_connection_refused() -> None:
         with pytest.raises(psycopg.OperationalError, match="(?i)connection refused"):
             with psycopg.connect(
                 host="127.0.0.1",
+                hostaddr="127.0.0.1",
                 port=port,
                 user="synthetic_unavailable",
                 password="synthetic_unavailable",
