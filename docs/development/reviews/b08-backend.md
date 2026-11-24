@@ -28,3 +28,5 @@ The first temporary interpreter setup completed with two bootstrap warnings, a d
 The independent reviewer accepted candidate 6a94a51f3740eee10043973c9d758e8cc729fedc and the execution evidence with no actionable findings. The reviewer independently checked worker scope, the health-only ASGI surface, disabled documentation endpoints, dependency groups and the locked Starlette version, and verified directly published URLs and SHA-256 values for FastAPI, Uvicorn, Starlette, pytest and HTTPX2. The reviewer verified frozen OpenAPI and Android integrity. The PR is ready for human review.
 
 See the [task contract](../tasks/b08-backend.md) and [setup commands](../../../backend/README.md).
+
+AP-009 records human acceptance. [PR #2](https://github.com/adityacheruku/DAY/pull/2) merged at 2f9cfec60e6e25436c21e80a7f7d66c3ae593162 with the reviewed head. The fetched remote main contained that head and an identical backend tree.

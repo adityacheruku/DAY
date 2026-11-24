@@ -48,6 +48,7 @@ No worker grants human approvals. Manager records evidence and changes status on
 | D-030 | Approved | B06 version baseline for Android, Python tooling and the future disposable PostgreSQL harness | AP-006 authorized selection and documentation. See [toolchain baseline](../development/toolchain-baseline.md) for exact versions, compatibility evidence and subsequent execution checks. The [independent review](../development/reviews/b06-toolchain.md) verified the final 3.12.16 correction. AP-007 accepts B06 and authorizes use of the Android baseline for B07. |
 | D-031 | Approved | B07 only: one Android app module, static Day title, and provisional namespace and debug application ID com.day.scaffold | AP-007 delegates scaffold layout and provisional naming. Production application ID and signing remain deferred at D-016. |
 | D-032 | Approved | Human acceptance and integration of B07 | AP-008. Verified the [PR #1](https://github.com/adityacheruku/DAY/pull/1) reviewed head, mergeability, and identical Android tree on fetched main. B08 alone is authorized. |
+| D-033 | Approved | Human acceptance and integration of B08 | AP-009. Verified the [PR #2](https://github.com/adityacheruku/DAY/pull/2) reviewed head, mergeability and identical backend tree on fetched main. B09 alone is authorized. |
 
 ## Specific supersessions and conflict resolution
 
