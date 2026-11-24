@@ -1,5 +1,7 @@
 # Current phase status
 
+AP-015 authorizes B01-S1 against proposal commit a8d256c: two executable files, tests, specialist/independent review, governance records and reviewed PR. Implementation in progress in isolated worktrees; no merge authorization.
+
 B06–B12 are human-accepted. Documentation PR #6 merged at ef069d48e6f398f83b9a9ff21362ceebe4e87da7 after verifying head 8d6a484c9419cfe510d5f8a8681578fd8d3beb6c, target main, clean merge state and no blocking checks. Fetched remote main contains the reviewed commit and identical tree. AP-013 authorized the B01 design review. The [B01 packet](../product/decisions/b01-meetup-rules.md) is approved for MVP 0.1 under AP-014. Verified [PR #7](https://github.com/adityacheruku/DAY/pull/7) head `a6b3ff252e76f0979997b03f9d0ceea3c50300a2`, base `main` at `02b72e6c4317c5d872ab72cd99b81732b6eef466`, clean merge state and no reported blocking checks. Merged at `09fa3ea16fff1e1c2d015fadb3499435f319c1b9`. Fetched remote main contained the reviewed commit and identical tree.
 
 This file owns current authorization, blockers, next actions, and execution evidence. [Decision register](decision-register.md) owns decision status; [backlog](../development/task-backlog.md) owns task status. Manager updates these references at session exit.
@@ -27,10 +29,10 @@ Roles are logical, not a persistent scheduler. Historical Phase 2A evidence supp
 ## Blockers and next actions
 
 - D-020/D-021/D-022: unresolved eligibility/public-age/identity contracts block dependent product implementation; not unrelated future build scaffolding.
-- B01-1 through B01-7 are approved. The [framework-free transition slice proposal](../development/tasks/b01-request-transitions-proposal.md) awaits explicit implementation authorization. D-023 remains deferred. A future transport contract must reconcile the approved D-013 visibility scope.
+- B01-1 through B01-7 are approved. AP-015 explicitly authorizes the [framework-free transition slice](../development/tasks/b01-s1-implementation.md), required tests, review and unmerged PR. Human acceptance is required before merge. D-023 remains deferred. A future transport contract must reconcile the approved D-013 visibility scope.
 - Human Phase 2A acceptance is recorded at AP-004. AP-005 permits only repository persistence and one documentation smoke test; no product-blocker resolution or feature work. GitHub access blocker was resolved by the user; private baseline and reviewed smoke output have been published and read back.
 - B06 is accepted. B07 follows the [toolchain baseline](../development/toolchain-baseline.md) and [B07 contract](../development/tasks/b07-android.md).
-- [B12 integration review](../development/reviews/b12-foundation.md) records the B06–B12 matrix, remaining gaps and proposed next scope. No implementation follow-on is authorized.
+- [B12 integration review](../development/reviews/b12-foundation.md) records the B06–B12 matrix, remaining gaps and proposed next scope. Only B01-S1 is authorized under AP-015; additional implementation remains gated.
 - [B11 verification and review](../development/reviews/b11-quality.md) records structural checks, scaffold boundaries and the review correction.
 - [B10 verification and review](../development/reviews/b10-ci.md) records local passes and the hosted activation gate.
 - [B09 verification and review](../development/reviews/b09-postgres.md) completed on the isolated B09 branch. B09 has been accepted and merged.
