@@ -54,6 +54,7 @@ No worker grants human approvals. Manager records evidence and changes status on
 | D-036 | Approved | Human acceptance and integration of B11 | AP-012. Verified [PR #5](https://github.com/adityacheruku/DAY/pull/5) exact head, mergeability, ancestry and identical fetched tree. B12 review alone is authorized. |
 | D-037 | Approved | Human acceptance and integration of B12 | AP-013. Verified [PR #6](https://github.com/adityacheruku/DAY/pull/6) head, base, clean merge state, ancestry and identical fetched tree. B01 proposal work alone is authorized. |
 | D-038 | Approved | B01-1 through B01-7 for MVP 0.1, including explicit withdrawal confirmation | AP-014, [PR #7 approval comment](https://github.com/adityacheruku/DAY/pull/7#issuecomment-7135542565). Scope is recorded in the [accepted packet](../product/decisions/b01-meetup-rules.md). |
+| D-039 | Approved | B01-S1 implementation and reviewed unmerged PR | AP-015; exactly the two executable paths in the [implementation contract](../development/tasks/b01-s1-implementation.md), required tests and governance records. Human acceptance and merge remain pending; no additional product decisions. |
 
 ## Specific supersessions and conflict resolution
 
@@ -64,4 +65,4 @@ No worker grants human approvals. Manager records evidence and changes status on
 | S-003 | Superseded | ADR 0007's blanket no-phone-collection clause and identity design without mobile verification | D-004 authorizes private phone handling needed for verification. Other personal-data exclusions survive. Schema redesign deferred. |
 | S-004 | Superseded | Name-only public profile proposal and incomplete UserSummary/Profile/user-table projections | D-003 requires public name+age; D-021 blocks exact representation. Existing YAML is frozen historical design, not an acceptable revised MVP contract. |
 
-AP-014 approves the seven B01 rules and authorizes proposal preparation. Implementation, frozen OpenAPI revision, identity and persistence require separate authorization. D-020–D-023 and unrelated deferred decisions retain their individual statuses.
+AP-014 approves the seven B01 rules and authorizes proposal preparation. AP-015 separately authorizes B01-S1 only. Frozen OpenAPI revision, identity, persistence and follow-on work require separate authorization. D-020–D-023 and unrelated deferred decisions retain their individual statuses.
