@@ -10,7 +10,7 @@ AP-017 adopts milestone workflow and authorizes consolidated preparation only. [
 
 | Milestone | State | Next action |
 | --- | --- | --- |
-| B01 Domain Core (S2/S3/S4/I1) | draft, contract review in progress | Finish specialist/independent S3/S4 contract review and request human batch approval; no implementation. |
+| B01 Domain Core (S2/S3/S4/I1) | in_review, awaiting human batch approval | S3/S4 contracts and consolidated workflow independently reviewed; request human batch approval; no implementation. |
 
 ## Phase 2A — authorized documentation only
 
