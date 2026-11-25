@@ -24,9 +24,9 @@ Writer commit 54d6b38 integrated as 9750ec8; ownership returned, clean writer wo
 | Executable diff | 2 new files, +312/-0 lines (85 module,227 tests) | 2 new files, +369/-0 lines (139 module,230 tests) |
 | Targeted/full default backend tests | 103/232 passed | 119/129 passed, independently repeated |
 | Review findings | 0 actionable | 1 low governance formatting issue corrected/verified |
-| Duration | Tool clock start13:56:55 UTC; integration checkpoint14:00:17 UTC =3m22s, not total delivery duration | Comparable clock-bounded total unavailable |
+| Duration | Tool clock start13:56:55 UTC; integration checkpoint14:00:17 UTC =3m22s, not total delivery duration; PR publication14:01:36 UTC =4m41s from start | Comparable clock-bounded total unavailable |
 | Tokens/cost | Not exposed | Not exposed |
 
 Counts differ in task complexity and test parametrization; no causal speed, token or cost saving claim. Source counts from actual Git diffs, S1 evidence consulted only for this comparison. No runtime/DB concurrency claims. Final recovery state and independent review follow at acceptance handoff; only human acceptance/merge remains intended blocker, S3/S4 excluded.
 
-Final recovery: workflow commit a37b9bd, pilot commit9750ec8, checkpoint records committed separately. Writer and reviewer worktrees preserved; no overlapping ownership. Ready for one reviewed PR; open/unmerged publication is the next action, then stop for human acceptance. S3/S4 untouched.
+Final recovery: workflow commit a37b9bd, pilot commit9750ec8, checkpoint records committed separately. Writer and reviewer worktrees preserved; no overlapping ownership. [PR #11](https://github.com/adityacheruku/DAY/pull/11) published open/unmerged; stop for human acceptance before merging. S3/S4 untouched.
