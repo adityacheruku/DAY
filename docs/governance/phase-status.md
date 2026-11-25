@@ -14,6 +14,6 @@
 
 ## Blockers and next action
 
-Human approval of the reviewed consolidated batch contract is required before S2/S3/S4/I1. Authentication, UI, persistence, migrations, API endpoints and frozen OpenAPI remain excluded. D-020–D-023 eligibility/identity/phone blockers are unchanged; these pure evaluators do not resolve them. Database concurrency/uniqueness/atomicity requires separate persistence authorization and evidence. CI activation/spending/deployment remain gated.
+[Reviewed preparation PR #10](https://github.com/adityacheruku/DAY/pull/10) is open and unmerged. Human approval of the consolidated batch contract is required before S2/S3/S4/I1. Authentication, UI, persistence, migrations, API endpoints and frozen OpenAPI remain excluded. D-020–D-023 eligibility/identity/phone blockers are unchanged; these pure evaluators do not resolve them. Database concurrency/uniqueness/atomicity requires separate persistence authorization and evidence. CI activation/spending/deployment remain gated.
 
 At session start read AGENTS, this file, decision register, active plan and relevant domain specifications only; read historical evidence only when needed. Previous detailed phase snapshots remain in Git history and linked [S1 evidence](../development/reviews/b01-s1.md)/[S2 proposal evidence](../development/reviews/b01-s2-proposal.md). Preserve history; do not re-request existing approvals or infer new ones from reviewer acceptance.
