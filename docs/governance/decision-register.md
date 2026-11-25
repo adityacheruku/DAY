@@ -56,6 +56,7 @@ No worker grants human approvals. Manager records evidence and changes status on
 | D-038 | Approved | B01-1 through B01-7 for MVP 0.1, including explicit withdrawal confirmation | AP-014, [PR #7 approval comment](https://github.com/adityacheruku/DAY/pull/7#issuecomment-7135542565). Scope is recorded in the [accepted packet](../product/decisions/b01-meetup-rules.md). |
 | D-039 | Approved | B01-S1 implementation and reviewed unmerged PR | AP-015; exactly the two executable paths in the [implementation contract](../development/tasks/b01-s1-implementation.md), required tests and governance records. Human acceptance and merge subsequently completed under AP-016; no additional product decisions. |
 | D-040 | Approved | Human acceptance and integration of B01-S1 | AP-016; PR #8 exact-head conditions verified, merged at b296199c9cf7a235f77f261547991f7923278022 with identical fetched tree. Next proposal preparation only; implementation remains gated. |
+| D-041 | Approved | VME workflow and S2 pilot | AP-018; TASK_SPEC is active execution contract, executable success criteria/test-first loops, one writer and independent verification, checkpoint governance updates. S2 only; S3/S4 and merge remain gated. PR #10 remains unmerged historical batch proposal. |
 
 ## Specific supersessions and conflict resolution
 
