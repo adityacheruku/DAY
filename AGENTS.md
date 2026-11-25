@@ -1,44 +1,38 @@
-# Day engineering instructions
+# Day — Verification-Driven Multi-Agent Engineering (VME)
 
-## Authorization and entry protocol
+## Resume and authority
 
-Phase 2A is **complete and human-accepted**. Current authorization is **B01-S1 accepted and merged; next bounded proposal preparation only**, AP-016. Read [phase status](docs/governance/phase-status.md), [decision register](docs/governance/decision-register.md), and [task backlog](docs/development/task-backlog.md) before work. Inspect recent Git changes, remotes and actual access; use a manifest fallback only where Git is unavailable. Identify pending approvals and blockers, then resume only authorized tasks.
+Read this file and [TASK_SPEC.md](TASK_SPEC.md) first; then current phase/decision register and relevant specifications only as needed. Historical evidence is consulted for concrete verification questions, not loaded routinely. Check Git state, actual access, pending ownership and recovery state before edits.
 
-The user accepted the eight-role foundation and Phase 2A handoff on 2026-11-23, then authorized Git/GitHub verification, a private remote, commits of the complete baseline, one bounded documentation worker/reviewer test, and evidence/state updates. This does not approve Phase 1 product proposals in bulk. The user accepted the persistence and smoke-test milestone and authorized B06 toolchain documentation, independent review and publication. The user accepted B06 and authorized the B07 Android scaffold and reviewed PR. The user accepted B07, authorized the exact PR #1 merge, and authorized the B08 backend scaffold and reviewed PR. The user accepted B08 and authorized its conditional merge and the B09 disposable PostgreSQL test harness. The user accepted B09, approved the conditional PR #3 merge and authorized B10 CI preparation and review. The user accepted B10 and approved its exact-head PR merge and B11 only. The user accepted B11, approved its exact-head merge, and authorized the B12 integration review only. The user accepted and authorized the conditional B12 documentation merge and B01 design review only. Subsequent work requires separate authorization.
+AP-018 adopts VME and authorizes the S2 cancellation pilot under the reviewed PR #9 proposal. S1 is accepted; PR #9 is already merged. S3/S4 and the unmerged PR #10 batch remain unauthorized. Current user instructions supersede earlier workflow/report cadence within their scope. Preserve existing governance/history and decisions.
 
-B01-1 through B01-7 are approved. AP-016 accepts B01-S1 and authorized the conditional PR #8 merge, verified at b296199. Current work is governance and [next proposal preparation](docs/development/tasks/b01-s2-preparation.md) with isolated role reviews only. Do not begin the next implementation without separate authorization. Product routes, domain tables, migrations, authentication and deployment remain outside scope. Keep DAY_CI_ENABLED disabled or unset and do not dispatch without verified included quota or explicit spending approval. Do not modify executable/declarative contracts: `docs/api/openapi.yaml` is frozen byte-for-byte. Mark conflicts in surrounding Markdown and block dependent implementation instead. AP-005 through AP-014 supersede the earlier Phase 2A no-Git restriction within their named scopes: preserve files/history, verify private visibility before publishing, never force-push or overwrite existing remote content, and report actual access failures. No token may be logged or stored in repository URLs/files.
+## Mandatory execution
 
-## Confirmed product requirements
+- Think before coding: clarify the exact behavior, assumptions, failure cases and smallest surgical diff.
+- Define executable success criteria in TASK_SPEC; write failing tests first where practical and record observed red/green evidence.
+- Execute autonomous edit-test-fix loops; rerun focused checks after changes and integration/full checks after combining behavior.
+- Activate only necessary agents using existing role definitions. Use fresh focused inputs for each slice. No model/cost/independence claims without evidence.
+- Enforce isolated worktrees and exclusive file ownership. Parallel writers are allowed only for independent non-overlapping work; otherwise serialize ownership. The S2 pilot uses one writer for code and tests.
+- Require distinct independent read-only review of actual code and executed evidence; high-risk domain work includes architecture/invariant review. Return corrections to the owner and verify closure.
+- Authorization is batched, not tied to PR count. Within approved bounds perform routine corrections without intermediate human approvals. Escalate unresolved requirements, sensitive decisions, scope changes or unresolvable blockers only.
 
-- Day: native Android, Kotlin, Jetpack Compose, Material 3 direction, Clean Architecture and MVVM; Python FastAPI and PostgreSQL.
-- Minimum age 18+. Self-reported age, Google sign-in, and mobile OTP do not prove adulthood. The assurance method remains unresolved; do not invent verification or collect DOB/documents.
-- Publicly visible profile attributes are name and age only. Technical IDs and meetup fields are not additional displayed profile attributes. Mobile numbers, Google subjects, verification details, and session data stay private.
-- Google sign-in and mobile OTP login; every account, including Google users, must have verified mobile access. Providers, account-linking/recovery rules, eligibility evidence, and revised wire/data designs remain unresolved.
-- No profile photographs, facial recognition, face verification, biometric onboarding, gender inference, or extra personal information without applicable approval.
-- Users create meetup posts, express interest, and organizers approve/decline. Simple minimal UI; no ticket booking, payments, or advanced matching in MVP 0.1.
+## Active contract and records
 
-## Orchestration and ownership
+TASK_SPEC is the concise active execution contract: approved scope, assumptions, checks, owners, blockers and recovery state. Use one completion/measurement section there; concise worker messages replace repeated worker reports. Existing role/approval/governance documents remain references, not extra routine reporting obligations.
 
-Use the eight logical roles in [agent handbook](docs/agents/README.md). They are reusable instructions, not continuously running agents. Manager decomposes work, owns shared state, integrates changes, and requests review; suitable workers implement assigned scope.
+Update permanent phase/decision/approval/backlog records at milestone checkpoints, except critical decisions requiring immediate recording. Do not update repetitive documentation during routine implementation. Record actual tests, limitations and independent findings once. Distinguish files, commits, remote publication, runtime evidence and human acceptance.
 
-Every delegated assignment needs a persisted [task contract](docs/agents/task-template.md): one responsibility, input references, dependencies, allowed/restricted files, expected output, acceptance criteria, checks, risk, approval IDs, and completion condition. Follow [delegation protocol](docs/agents/delegation-protocol.md). Workers may not expand scope or grant approvals.
+For this pilot, one reviewed PR contains separate workflow and implementation commits. Stop for human acceptance before merging. Do not infer implementation or merge authority from tests/reviewer recommendations.
 
-Default to one worker, at most two concurrent workers with disjoint file ownership. Use isolated branches/worktrees when supported; local Git now exists, and verify isolation before work. Serialize shared-file changes. Manager alone edits phase status, decision register, backlog, and shared integration records. Workers may write only assigned files and their assigned completion record, and may commit only when their contract explicitly authorizes it.
+## Product and architecture safeguards
 
-Route using [model policy](docs/agents/model-routing.md). Discover supported models each session; record requested tier, execution identity, and actual model only when exposed. Never invent model names, cost savings, independent review, or successful routing. Escalate for risk, complexity, or two unsuccessful corrective attempts.
-
-Low-risk work needs Manager review and relevant checks. Medium risk needs independent review and integration verification. High risk needs specialist and architecture review, with human approval when a listed gate applies. Implementers cannot silently approve their own work. Disclose limited independence if only a separate review pass is possible.
-
-## Architecture and decision boundaries
-
-Preserve existing proposals without silently approving or replacing them. The [decision register](docs/governance/decision-register.md) records Approved, Proposed, Deferred, Blocked, and Superseded items and their authority. Revised requirements override the specifically conflicting Phase 1 clauses; other proposals remain proposed.
-
-Domain/use-case logic must remain independent of Android/Compose, FastAPI, ORM, and transport models. Presentation depends on domain ports; adapters implement them. Keep server authorization authoritative. Preserve approved B01 capacity rules, plan/request lock order, and UTC instants, along with the proposed theatre IANA timezone handling; obtain approval before changing critical domain invariants.
-
-OpenAPI and database design remain useful historical technical references, but their identity/profile portions conflict with approved requirements and are **not implementation-ready**. Read their reconciliation notices and decision IDs. Do not implement against unresolved conflicting specifications.
-
-## Approvals and session exit
-
-Follow [approval gates](docs/governance/approval-gates.md). Do not re-request approval already explicit in the session/register. Stop only the dependent action; continue independent authorized work. Paid recurring infrastructure, production deployment, destructive migration, protected policy/exposure/identity changes, and MVP expansion require their listed approvals.
-
-After meaningful changes run focused checks and record evidence and limitations. Never log credentials or personal content. At session end Manager updates backlog, findings, blockers, approval references, and phase status. Read back delivered files. Distinguish local saved files from commits, remote connectivity, durable backups, and verified runtime behavior. Conversation history alone is not project memory.
+- Day uses Kotlin/Compose Android and Python FastAPI/PostgreSQL, Clean Architecture. Pure domain modules remain independent of frameworks, transport and storage.
+- Preserve approved B01 capacity/ownership/terminality/UTC rules and future plan-before-request lock order. Pure sequential tests cannot establish concurrent safety, durable uniqueness or atomic persistence.
+- Minimum age 18+ is approved; assurance/public-age/identity contracts remain unresolved. Google/OTP/self-report do not prove adulthood. No DOB/documents or new verification collection inferred.
+- Public profile attributes are name and age only. Keep phone/Google/session/verification details private. No photos, biometrics, gender inference or added personal data without approval.
+- Google and OTP requirements remain as recorded; do not invent linking, recovery or eligibility policy. MVP excludes tickets/payments/advanced matching.
+- Frozen docs/api/openapi.yaml must remain byte-identical; historical identity/profile contracts are not implementation-ready.
+- Pilot excludes persistence, migrations, endpoints, authentication, UI, dependencies and S1 behavior changes. S3/S4 remain excluded.
+- New sensitive product/privacy/public-contract decisions, destructive migrations, spending and production deployment require applicable human gates. Continue unaffected authorized work.
+- Keep DAY_CI_ENABLED disabled/unset; no hosted dispatch without verified included quota or spending approval. No production deployment inferred.
+- Preserve history, verify private repository before publication, never force-push, never log/store credentials in URLs/files. No destructive operations without authority.
