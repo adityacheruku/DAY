@@ -6,6 +6,7 @@
 
 ## Active work
 
+- **B03 Auth, Phone Linking & Recovery Proposal (`AP-022`):** [b03-auth-phone-linking-proposal.md](../product/decisions/b03-auth-phone-linking-proposal.md) specifies Google + mandatory mobile OTP onboarding, no-auto-merge linking (`L1`), lost-SIM recovery (`PHONE_REVERIFY_REQUIRED`), recycled-number dormancy/clean-slate rules, and India TCCCPR/DLT & rate-limit parameters while modeling B02 eligibility as an unresolved dependency. `D-022` remains **Blocked** and `D-023` **Deferred**; Codex Cloud review is pending.
 - **B02 Eligibility & Public-Age Proposal (`AP-020`, `AP-021`):** [b02-eligibility-public-age-proposal.md](../product/decisions/b02-eligibility-public-age-proposal.md) records the human confirmation of **India** as initial MVP launch region (`AP-021`, `D-015` region scope only) and resolves Codex Cloud findings `B02-R1`–`B02-R8` and `B02-N1`–`B02-N6`. It recommends **deferring `D-020` method selection/activation** pending bounded India research (`1A`/`1B`) and `G-04` standard decisions, and withdraws `C2` as default public-age missed-confirmation policy pending `D-021`/`G-06`. `D-020` and `D-021` remain **Blocked**; Codex Cloud independent re-review is pending.
 - **B01 Domain Core (Completed baseline):** S1–S4 and I1 pure-domain evaluators/tests are accepted and merged at `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2`. Pure sequential tests do not establish durable uniqueness, database concurrency, or atomicity.
 

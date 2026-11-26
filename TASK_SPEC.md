@@ -96,3 +96,21 @@ Verification and recovery state:
 - Revised proposal addresses Codex Cloud findings `B02-R1`–`B02-R8` and `B02-N1`–`B02-N6`, records `AP-021` (India initial MVP launch region), withdraws `C2` as default recommendation, recommends deferring `D-020` method selection/activation pending bounded India research and `G-04` standard approval, and keeps `D-020`/`D-021` Blocked.
 - Static verification: relative Markdown links, formatting/trailing whitespace, scope allowlist (6 documentation paths only), absence of abbreviated `.../` URLs or personal data/secrets, preserved B01 checkpoint facts (`08a756100fca97fe5ac38ee0404460b3c04cdd0b`), unchanged executable/workflow/Android/database/dependency files, and frozen OpenAPI git blob SHA-256 (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
 - Independent review: Pending Codex Cloud independent re-verification of the revised PR #14 head before human decisions and merge; Antigravity checks are preparation verification, not independent review.
+
+## B03 authentication, phone-verification, linking, and recovery proposal (`AP-022`)
+
+Authority: User directed proceeding to a bounded B03 authentication-design proposal on 2026-11-26 (`AP-022`), building from PR #14's updated head `45e65ed034870411047e123ef1a9cddc8db894ae` (without merging PR #14 or modifying `D-020`/`D-021`).
+
+Scope and ownership:
+- Antigravity authors the B03 design proposal and governance updates on isolated branch `proposal/b03-auth-phone-linking`:
+  - `docs/product/decisions/b03-auth-phone-linking-proposal.md`
+  - `TASK_SPEC.md`
+  - `docs/development/task-backlog.md`
+  - `docs/governance/phase-status.md`
+  - `docs/governance/decision-register.md`
+  - `docs/governance/approval-gates.md`
+- Models B02 eligibility strictly as an unresolved dependency (`D-020`/`D-021` stay Blocked); selects no age-verification or OTP vendor; makes no API/schema/Android/backend edits; authorizes no spending, DLT registration, or implementation.
+
+Verification and recovery state:
+- Static verification: relative Markdown links, formatting/trailing whitespace, scope allowlist (6 documentation paths only from `45e65ed`), no abbreviated `.../` URLs, preserved B01 checkpoint facts (`08a756100fca97fe5ac38ee0404460b3c04cdd0b`), unchanged executable/workflow/Android/database/dependency files, and frozen OpenAPI git blob SHA-256 (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
+- Independent review: Pending Codex Cloud independent review of the submitted PR before human decisions (`D-022`/`D-023`) and merge.
