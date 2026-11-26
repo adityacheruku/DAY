@@ -6,7 +6,7 @@
 
 ## Active work
 
-- **B02 Eligibility & Public-Age Proposal (`AP-020`):** [b02-eligibility-public-age-proposal.md](../product/decisions/b02-eligibility-public-age-proposal.md) compares non-biometric assurance methods, public-age provenance (`P1`/`P2`/`P3`), proposed lifecycle/edge cases, frontend/accessibility handoff, acceptance scenarios, and human decisions. `D-020` and `D-021` remain **Blocked** pending human decisions; Codex Cloud independent review is pending.
+- **B02 Eligibility & Public-Age Proposal (`AP-020`):** [b02-eligibility-public-age-proposal.md](../product/decisions/b02-eligibility-public-age-proposal.md) addresses Codex Cloud review `B02-R1`–`B02-R8` and the user-stated India release context, comparing assurance targets, primary-source API specs, public-age/confirmation policies (`P1`/`C1`–`C3`), complete data/operations inventory, uncertainty-aware lifecycle reconciliation, UI/accessibility handoff, and human decisions. `D-020` and `D-021` remain **Blocked** pending human decisions; Codex Cloud independent re-review is pending.
 - **B01 Domain Core (Completed baseline):** S1–S4 and I1 pure-domain evaluators/tests are accepted and merged at `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2`. Pure sequential tests do not establish durable uniqueness, database concurrency, or atomicity.
 
 - Completed baseline: B06–B12 and B01-S1 accepted. B01-1 through B01-7 policy approved under AP-014.

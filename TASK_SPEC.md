@@ -93,5 +93,6 @@ Scope and ownership:
 - `D-020` and `D-021` remain **Blocked** until human decisions resolve launch region (`D-015`), assurance method/upstream KYC acceptance (`D-020` / `G-04` / `G-07`), and public-age provenance (`D-021` / `G-02` / `G-06`).
 
 Verification and recovery state:
-- Static verification: relative Markdown links, formatting/trailing whitespace, scope allowlist, absence of personal data/secrets, unchanged executable/workflow/Android/database/dependency files, and frozen OpenAPI git blob SHA-256 (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
-- Independent review: Pending Codex Cloud independent review of the submitted PR commit and primary-source research evidence before human decisions and merge.
+- Revised proposal addresses Codex Cloud findings `B02-R1`–`B02-R8` and the user-stated **India** release context (`D-015` formal confirmation still pending).
+- Static verification: relative Markdown links, formatting/trailing whitespace, scope allowlist (6 documentation paths only), absence of personal data/secrets, preserved B01 checkpoint facts (`08a756100fca97fe5ac38ee0404460b3c04cdd0b`), unchanged executable/workflow/Android/database/dependency files, and frozen OpenAPI git blob SHA-256 (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
+- Independent review: Pending Codex Cloud independent re-verification of the revised PR #14 head before human decisions and merge; Antigravity checks are preparation verification, not independent review.
