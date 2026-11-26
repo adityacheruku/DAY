@@ -34,3 +34,18 @@ Final recovery: workflow commit a37b9bd, pilot commit9750ec8, checkpoint records
 ## AP-019 merge recovery
 
 User requested PR #11 conflict resolution and merge on 2026-11-26. Main advanced to c72e5e7 through documentation PR #10. Resolved five Markdown conflicts preserving main milestone/contracts/AP-017/D-041/D-042 plus VME/AP-018 (decision renumbered D-043 to avoid collision) and S2. No executable bytes changed from reviewed 7d4a487. Post-resolution targeted103/full232 passed with -W error (0.16s/0.82s). Independent review confirmed unchanged executable bytes and preservation of main records; low finding VME-M1 (separated decision table row) corrected. Verify final remote main after authorized merge. No S3/S4 work authorized.
+
+## B01-S3 capacity adjustment — authorized scope and evidence
+
+Authority: User authorized B01-S3 capacity adjustment only on 2026-11-26 from baseline `c7b5111be43d3abdd73ead9b8062b071f5445255`, following the reviewed S3 contract in `docs/development/milestones/b01-domain-core.md`.
+
+Scope: Implement only `backend/day_backend/domain/capacity_adjustment.py` and `backend/tests/test_capacity_adjustment.py` on isolated branch `implement/b01-s3`. Precedence: validate -> organizer -> version -> closure -> occupancy floor -> same-value check. S4, persistence, endpoints, authentication, UI, migrations, dependencies, S1/S2 changes, hosted CI, merge, and deployment remain excluded.
+
+Verification evidence (isolated `uv 0.13.9` and `CPython 3.12.16` in `backend/`):
+- Tests-first RED: `uv run --locked python -m pytest -W error tests/test_capacity_adjustment.py` exited `2` (`0 collected / 1 error`, `ModuleNotFoundError: No module named 'day_backend.domain.capacity_adjustment'`, `0.22s`).
+- Locked dependency checks: `uv lock --check` exited `0`; `uv sync --locked` exited `0`.
+- S3 tests: `uv run --locked python -m pytest -W error tests/test_capacity_adjustment.py` exited `0` (`201 passed in 0.23s`).
+- S1/S2 regression: `uv run --locked python -m pytest -W error tests/test_request_transitions.py tests/test_plan_cancellation.py` exited `0` (`222 passed in 0.32s`).
+- Full backend suite: `uv run --locked python -m pytest -W error` exited `0` (`433 passed in 1.72s`).
+- Frozen OpenAPI git blob SHA-256 verified unchanged: `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`.
+- Independent review: Pending Codex independent inspection and testing of the submitted PR head; implementation tests do not constitute independent review.
