@@ -1,3 +1,15 @@
+# Current checkpoint — B01-S4/I1 accepted and merged
+
+User accepted the independently reviewed complete batch and authorized PR #13 merge on 2026-11-26, conditional on exact head/base, conflict-free mergeability and no blocking checks/findings. Those conditions were verified immediately before expected-head-guarded merge: head `09564f2be7309f464ee74d047137f9408b316847`, main/base `bd9b12fabcf66d74e0a217ec5a74b7d60744238b`, open/mergeable/clean; zero status contexts/check runs, no review submissions, inline findings or conversation comments. The empty combined-status response said pending with zero contexts; no failed or blocking checks were reported. No hosted CI was dispatched.
+
+Merged commit: `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2`. Fetched remote main exactly matched that SHA, contained the reviewed head, and had an identical complete tree. Frozen OpenAPI SHA-256 remains `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`.
+
+Independent verification at the accepted head: uv0.13.9/Python3.12.16 lock check/sync passed; S4 144 tests, composition 5 tests, full default backend 582 tests passed with warnings as errors. Supplementary 7,800-case creation/coherence/precedence/purity matrix passed. No actionable findings. Only the four allowed paths changed; S1/S2/S3 and excluded paths stayed byte-identical. Tests do not establish durable uniqueness, database concurrency or atomicity.
+
+Recovery: B01-S4/I1 is accepted and integrated; no implementation or merge remains pending for this batch. Earlier pending-review/unauthorized statements below are historical and superseded only for this accepted scope. No further implementation, spending, deployment or hosted CI authorized. This checkpoint changes TASK_SPEC.md only, on a separate checkpoint branch based on the merge, leaving remote main's reviewed tree intact. No reviewed executable code changed. The checkpoint branch is a record, not a new implementation or automatic main merge authorization.
+
+---
+
 # Active execution contract — VME B01-S2 pilot
 
 Authority: AP-018, user VME adoption/pilot instruction. S2 implementation authorized; S3/S4 explicitly excluded. PR #9 already merged at 4d8e843 after prior exact-head/base/clean verification; current readback matches reviewed head 3369d05fa708df390c4cebe8ca5ff120e288294c and base b296199. Do not merge it again. PR #10 is now merged documentation, a separate batch proposal, not authority for S3/S4.
