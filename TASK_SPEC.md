@@ -49,3 +49,25 @@ Verification evidence (isolated `uv 0.13.9` and `CPython 3.12.16` in `backend/`)
 - Full backend suite: `uv run --locked python -m pytest -W error` exited `0` (`433 passed in 1.72s`).
 - Frozen OpenAPI git blob SHA-256 verified unchanged: `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`.
 - Independent review: Pending Codex independent inspection and testing of the submitted PR head; implementation tests do not constitute independent review.
+
+## B01-S4 and I1 pure-domain batch — authorized scope and evidence
+
+Authority: User authorized the remaining B01 pure-domain batch (S4 request creation/lifetime lookup evaluation and I1 domain composition tests) on 2026-11-26 from baseline `bd9b12fabcf66d74e0a217ec5a74b7d60744238b`, following the reviewed contracts in `docs/development/milestones/b01-domain-core.md`.
+
+Scope and ownership:
+- Antigravity implements the complete approved batch in isolated worktree/branch `implement/b01-s4-i1`:
+  - `backend/day_backend/domain/request_creation.py` (S4)
+  - `backend/tests/test_request_creation.py` (S4)
+  - `backend/tests/test_domain_composition.py` (I1)
+- S1/S2/S3 modules and tests remain unchanged. Persistence, database changes, endpoints, authentication, UI, dependencies, hosted CI activation, spending, merge, and deployment remain excluded.
+- Lifetime uniqueness is evaluated against supplied trusted history only; pure sequential tests do not establish durable or concurrent uniqueness.
+
+Verification evidence (isolated `uv 0.13.9` and `CPython 3.12.16` in `backend/`):
+- S4 tests-first RED: `uv run --locked python -m pytest -W error tests/test_request_creation.py` exited `2` (`0 collected / 1 error`, `ModuleNotFoundError: No module named 'day_backend.domain.request_creation'`, `0.26s`).
+- Locked dependency checks: `uv lock --check` exited `0`; `uv sync --locked` exited `0`.
+- S4 tests: `uv run --locked python -m pytest -W error tests/test_request_creation.py` exited `0` (`144 passed in 0.18s`).
+- I1 composition tests: `uv run --locked python -m pytest -W error tests/test_domain_composition.py` exited `0` (`5 passed in 0.20s`).
+- Full backend suite: `uv run --locked python -m pytest -W error` exited `0` (`582 passed in 1.82s`).
+- Frozen OpenAPI git blob SHA-256 verified unchanged: `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`.
+
+Recovery state: Batch implemented, verified, committed in reviewable S4/I1/governance commits, and submitted as one unmerged PR for Codex Cloud independent inspection and testing before human acceptance.
