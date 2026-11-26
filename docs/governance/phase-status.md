@@ -1,12 +1,13 @@
 # Current phase status
 
-**AP-018/AP-019: VME S2 pilot implemented and reviewed; user authorized conflict resolution and PR #11 merge. S3/S4 remain gated.**
+**AP-020: B02 eligibility (18+) and public-age proposal prepared for Codex Cloud independent review and human decisions. B01 pure-domain work (S1–S4/I1) is accepted and merged on `main` (`91450e6`; checkpoint `08a7561`).**
 
-[TASK_SPEC](../../TASK_SPEC.md) is the active execution/recovery contract; it supersedes earlier preparation-only limits for S2. PR #10 documentation merged on main at c72e5e7. Its milestone records are preserved; VME governs current execution.
+[TASK_SPEC](../../TASK_SPEC.md) is the active execution/recovery contract; it carries the B01-S4/I1 acceptance checkpoint (`08a756100fca97fe5ac38ee0404460b3c04cdd0b` on `checkpoint/b01-s4-i1-accepted`) and active B02 proposal scope (`AP-020`).
 
-## Active milestone
+## Active work
 
-[B01 Domain Core plan and task contracts](../development/milestones/b01-domain-core.md): four bounded tasks, S2 versioned cancellation, S3 capacity adjustment, S4 request creation/lifetime guard, I1 pure-domain integration. S3/S4 contracts require completed specialist/independent review before implementation. One reviewed implementation PR per approved milestone; no intermediate human approvals for work within the approved boundary.
+- **B02 Eligibility & Public-Age Proposal (`AP-020`):** [b02-eligibility-public-age-proposal.md](../product/decisions/b02-eligibility-public-age-proposal.md) compares non-biometric assurance methods, public-age provenance (`P1`/`P2`/`P3`), proposed lifecycle/edge cases, frontend/accessibility handoff, acceptance scenarios, and human decisions. `D-020` and `D-021` remain **Blocked** pending human decisions; Codex Cloud independent review is pending.
+- **B01 Domain Core (Completed baseline):** S1–S4 and I1 pure-domain evaluators/tests are accepted and merged at `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2`. Pure sequential tests do not establish durable uniqueness, database concurrency, or atomicity.
 
 - Completed baseline: B06–B12 and B01-S1 accepted. B01-1 through B01-7 policy approved under AP-014.
 - Documentation [PR #9](https://github.com/adityacheruku/DAY/pull/9) conditionally merged under AP-017 at `4d8e8439e1842669b88e4344f500a002d8874ea8` after verifying exact head `3369d05fa708df390c4cebe8ca5ff120e288294c`, base main `b296199c9cf7a235f77f261547991f7923278022`, open/mergeable/clean state. Fetched remote main contains reviewed head and identical tree.

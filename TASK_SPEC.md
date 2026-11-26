@@ -71,3 +71,27 @@ Verification evidence (isolated `uv 0.13.9` and `CPython 3.12.16` in `backend/`)
 - Frozen OpenAPI git blob SHA-256 verified unchanged: `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`.
 
 Recovery state: Batch implemented, verified, committed in reviewable S4/I1/governance commits, and submitted as one unmerged PR for Codex Cloud independent inspection and testing before human acceptance.
+
+## B01-S4/I1 accepted checkpoint (carried from `08a756100fca97fe5ac38ee0404460b3c04cdd0b`)
+
+- Separate checkpoint branch `checkpoint/b01-s4-i1-accepted` (`08a756100fca97fe5ac38ee0404460b3c04cdd0b`, untouched/unmerged) records human acceptance and merge of PR #13 (`09564f2be7309f464ee74d047137f9408b316847`) onto `main` at `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2` on 2026-11-26.
+- Independent verification on the accepted head passed `uv 0.13.9`/`Python 3.12.16` lock check/sync, S4 144, composition 5, full default backend 582 (`-W error`), and a supplementary 7,800-case creation/coherence/precedence/purity matrix, with only the 4 allowed paths changed, S1/S2/S3 byte-identical, and frozen OpenAPI SHA-256 `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`. Pure sequential tests do not establish durable uniqueness, database concurrency, or atomicity.
+
+## B02 eligibility (18+) and public-age design proposal — active contract (`AP-020`)
+
+Authority: User authorized full B02 research and design-proposal completion on 2026-11-26 (`AP-020`) from verified `main` baseline `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2` (private repo `adityacheruku/DAY`).
+
+Scope and ownership:
+- Antigravity authors the decision packet and checkpoint records on isolated branch `proposal/b02-eligibility-public-age`:
+  - `docs/product/decisions/b02-eligibility-public-age-proposal.md`
+  - `TASK_SPEC.md`
+  - `docs/development/task-backlog.md`
+  - `docs/governance/phase-status.md`
+  - `docs/governance/decision-register.md`
+  - `docs/governance/approval-gates.md`
+- Excluded: product implementation, provider activation/signup/live testing, personal-data collection, `docs/api/openapi.yaml` edits, database migrations, Android screens, dependency/lockfile edits, B03 implementation, hosted CI activation, spending, merge, and deployment.
+- `D-020` and `D-021` remain **Blocked** until human decisions resolve launch region (`D-015`), assurance method/upstream KYC acceptance (`D-020` / `G-04` / `G-07`), and public-age provenance (`D-021` / `G-02` / `G-06`).
+
+Verification and recovery state:
+- Static verification: relative Markdown links, formatting/trailing whitespace, scope allowlist, absence of personal data/secrets, unchanged executable/workflow/Android/database/dependency files, and frozen OpenAPI git blob SHA-256 (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
+- Independent review: Pending Codex Cloud independent review of the submitted PR commit and primary-source research evidence before human decisions and merge.
