@@ -90,7 +90,7 @@ Scope and ownership:
   - `docs/governance/decision-register.md`
   - `docs/governance/approval-gates.md`
 - Excluded: product implementation, provider activation/signup/live testing, personal-data collection, `docs/api/openapi.yaml` edits, database migrations, Android screens, dependency/lockfile edits, B03 implementation, hosted CI activation, spending, merge, and deployment.
-- `D-020` and `D-021` remain **Blocked** until human decisions resolve launch region (`D-015`), assurance method/upstream KYC acceptance (`D-020` / `G-04` / `G-07`), and public-age provenance (`D-021` / `G-02` / `G-06`).
+- `D-020` and `D-021` remain **Blocked** until human decisions resolve assurance method/standard (`D-020` / `G-04` / `G-07`, and `G-02` if applicable) and public-age provenance/missed-confirmation policy (`D-021` / `G-05` / `G-06`). Initial launch region (`D-015` India) is already confirmed under `AP-021`; catalog operations remain Deferred.
 
 Verification and recovery state:
 - Revised proposal addresses Codex Cloud findings `B02-R1`–`B02-R8` and `B02-N1`–`B02-N6`, records `AP-021` (India initial MVP launch region), withdraws `C2` as default recommendation, recommends deferring `D-020` method selection/activation pending bounded India research and `G-04` standard approval, and keeps `D-020`/`D-021` Blocked.
