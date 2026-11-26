@@ -1,6 +1,6 @@
 # Task contract — <task ID>: <title>
 
-Copy to a task-specific record before dispatch. Replace placeholders; reference existing decisions rather than choosing protected policy.
+For milestone work, use the essential fields below as a concise task section in the single milestone plan; return worker results by message and record material evidence once in the milestone completion report. Do not create repeated standalone worker reports. For standalone tasks, copy to a task-specific record before dispatch. Replace placeholders; reference existing decisions rather than choosing protected policy.
 
 | Field | Assignment |
 | --- | --- |

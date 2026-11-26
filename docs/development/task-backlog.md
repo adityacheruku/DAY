@@ -4,6 +4,14 @@ Manager is the sole editor. Decision authority is in the [register](../governanc
 
 States: `draft → ready → in_progress → in_review → integrated → done`; findings can move `in_review → changes_requested → in_progress`; any non-done task can be `blocked` with a reason/resumption condition. `done` requires checks, required reviews, correction closure, integration, and persisted state. Review recommendation does not authorize a phase.
 
+## Active milestone — B01 Domain Core
+
+AP-017 adopts milestone workflow and authorizes consolidated preparation only. [One plan and reviewed task contracts](milestones/b01-domain-core.md); [one completion report](reviews/b01-domain-core.md). S2/S3/S4/I1 await human batch approval. Historical rows below record earlier accepted work, not separate future approval/report requirements.
+
+| Milestone | State | Next action |
+| --- | --- | --- |
+| B01 Domain Core (S2/S3/S4/I1) | in_review, awaiting human batch approval | S3/S4 contracts and consolidated workflow independently reviewed; request human batch approval; no implementation. |
+
 ## Phase 2A — authorized documentation only
 
 | Task | Responsibility / owner | State | Dependencies / completion evidence |
@@ -24,13 +32,13 @@ States: `draft → ready → in_progress → in_review → integrated → done`;
 
 ## B06–B12 accepted. B01 rules accepted
 
-B06–B12 are accepted. AP-014 accepts B01; AP-016 accepts and merges B01-S1 and authorizes the next proposal only. Remaining implementation is gated by G-11. The descriptions are planning contracts, not permission to write files. All exclude feature screens, product endpoints, domain migrations, live providers, paid resources, or production deployments. Expand a selected row using the [task template](../agents/task-template.md) before assignment; permitted file sets must then be exact, not inferred from role.
+B06–B12 are accepted. AP-014 accepts B01; AP-016 accepts and merges B01-S1; AP-017 merges proposal PR #9 and consolidates further preparation into the active milestone. Remaining implementation is gated by G-11. The descriptions are planning contracts, not permission to write files. All exclude feature screens, product endpoints, domain migrations, live providers, paid resources, or production deployments. Expand a selected row using the [task template](../agents/task-template.md) before assignment; permitted file sets must then be exact, not inferred from role.
 
 | ID | One responsibility / owner / tier / risk | Dependencies | Proposed files / output and acceptance | Relevant future checks / review |
 | --- | --- | --- | --- | --- |
 | B01 | Domain decision proposal; Backend, Data, Quality and independent reviewer; High / High | AP-013/AP-014, accepted and merged | [B01 decision packet](../product/decisions/b01-meetup-rules.md) and [scope](tasks/b01-meetup-rules.md) | B01-1 through B01-7 approved. Explicit withdrawal confirmation is required for future UX. |
 | B01-S1 | Framework-free request transitions and capacity; Backend, Data, Quality, Independent Reviewer | AP-015/AP-016; done, accepted and merged | [Approved proposal](tasks/b01-request-transitions-proposal.md), [implementation contract](tasks/b01-s1-implementation.md) | Isolated workers integrated; targeted 119/full default backend 129 passed; Data and independent review accepted, B01-R1 closed. [Evidence](reviews/b01-s1.md); PR #8 accepted and merged at b296199. |
-| B01-S2 | Pure versioned plan cancellation evaluation; Backend, Data, Quality, Independent Reviewer | in_review; AP-016 proposal preparation complete | [Next bounded proposal](tasks/b01-plan-cancellation-proposal.md) | Two new executable paths proposed; specialist and independent proposal review passed, [evidence](reviews/b01-s2-proposal.md). Separate implementation authorization required. |
+| B01-S2 | Pure versioned plan cancellation evaluation; Backend, Data, Quality, Independent Reviewer | consolidated into milestone; AP-017 | [Next bounded proposal](tasks/b01-plan-cancellation-proposal.md) | Two new executable paths proposed; specialist and independent proposal review passed, [evidence](reviews/b01-s2-proposal.md). Implementation gated by consolidated batch approval. |
 | B02 | Eligibility/public-age proposal; Identity; High / High | Phase 2B authorization | Dedicated design proposal; compare non-biometric methods, minimal data, provenance/update and underage handling. No method/data selected without approval; D-020/D-021 stay blocked until decided. | Threat/privacy review; distinguish policy, claimed age, evidence, OTP; G-02/G-04/G-06 as applicable |
 | B03 | Phone/Google/linking threat design; Identity; High / High | Phase 2B authorization; B02 only where eligibility semantics needed | Dedicated auth proposal; phone-required Google/OTP, linking/recovery/recycled-number cases, OTP cost/abuse and secrets. Pending decisions stay explicit. | Specialist review, no age-proof shortcut, applicable gates before provider/data/restriction choices |
 | B04 | Revised OpenAPI proposal; Backend; High / High | Reviewed B02/B03 decisions, contract-change authorization | docs/api only; reviewed identity/profile shapes and authorization/error cases, no endpoints implemented | Full contract/reference/schema checks where available; Identity+Reviewer; resolve frozen/incomplete status through explicit approval |
