@@ -4,6 +4,14 @@ Manager is the sole editor. Decision authority is in the [register](../governanc
 
 States: `draft → ready → in_progress → in_review → integrated → done`; findings can move `in_review → changes_requested → in_progress`; any non-done task can be `blocked` with a reason/resumption condition. `done` requires checks, required reviews, correction closure, integration, and persisted state. Review recommendation does not authorize a phase.
 
+## Active milestone — B01 Domain Core
+
+AP-017 adopts milestone workflow and authorizes consolidated preparation only. [One plan and reviewed task contracts](milestones/b01-domain-core.md); [one completion report](reviews/b01-domain-core.md). S2 is separately authorized under AP-018/AP-019; S3/S4/I1 await human batch approval. Historical rows below record earlier accepted work, not separate future approval/report requirements.
+
+| Milestone | State | Next action |
+| --- | --- | --- |
+| B01 Domain Core (S2/S3/S4/I1) | in_review, awaiting human batch approval | S3/S4 contracts and consolidated workflow independently reviewed; request human batch approval; no implementation. |
+
 ## Phase 2A — authorized documentation only
 
 | Task | Responsibility / owner | State | Dependencies / completion evidence |
@@ -24,7 +32,7 @@ States: `draft → ready → in_progress → in_review → integrated → done`;
 
 ## B06–B12 accepted. B01 rules accepted
 
-B06–B12 are accepted. AP-014 accepts B01; AP-016 accepts and merges B01-S1 and authorizes the next proposal only. Remaining implementation is gated by G-11. The descriptions are planning contracts, not permission to write files. All exclude feature screens, product endpoints, domain migrations, live providers, paid resources, or production deployments. Expand a selected row using the [task template](../agents/task-template.md) before assignment; permitted file sets must then be exact, not inferred from role.
+B06–B12 are accepted. AP-014 accepts B01; AP-016 accepts and merges B01-S1; AP-017 merges proposal PR #9 and consolidates further preparation into the active milestone. Remaining implementation is gated by G-11. The descriptions are planning contracts, not permission to write files. All exclude feature screens, product endpoints, domain migrations, live providers, paid resources, or production deployments. Expand a selected row using the [task template](../agents/task-template.md) before assignment; permitted file sets must then be exact, not inferred from role.
 
 | ID | One responsibility / owner / tier / risk | Dependencies | Proposed files / output and acceptance | Relevant future checks / review |
 | --- | --- | --- | --- | --- |

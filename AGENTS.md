@@ -4,7 +4,7 @@
 
 Read this file and [TASK_SPEC.md](TASK_SPEC.md) first; then current phase/decision register and relevant specifications only as needed. Historical evidence is consulted for concrete verification questions, not loaded routinely. Check Git state, actual access, pending ownership and recovery state before edits.
 
-AP-018 adopts VME and authorizes the S2 cancellation pilot under the reviewed PR #9 proposal. S1 is accepted; PR #9 is already merged. S3/S4 and the unmerged PR #10 batch remain unauthorized. Current user instructions supersede earlier workflow/report cadence within their scope. Preserve existing governance/history and decisions.
+AP-018 adopts VME and authorizes the S2 cancellation pilot under the reviewed PR #9 proposal. S1 is accepted; PR #9 and documentation PR #10 are already merged. S3/S4 and the PR #10 batch remain unauthorized. Current user instructions supersede earlier workflow/report cadence within their scope. Preserve existing governance/history and decisions.
 
 ## Mandatory execution
 
@@ -22,7 +22,7 @@ TASK_SPEC is the concise active execution contract: approved scope, assumptions,
 
 Update permanent phase/decision/approval/backlog records at milestone checkpoints, except critical decisions requiring immediate recording. Do not update repetitive documentation during routine implementation. Record actual tests, limitations and independent findings once. Distinguish files, commits, remote publication, runtime evidence and human acceptance.
 
-For this pilot, one reviewed PR contains separate workflow and implementation commits. Stop for human acceptance before merging. Do not infer implementation or merge authority from tests/reviewer recommendations.
+For this pilot, one reviewed PR contains separate workflow and implementation commits. The user authorized resolving conflicts and merging PR #11 on 2026-11-26 (AP-019); this grants no S3/S4 authority. Do not infer implementation or merge authority from tests/reviewer recommendations.
 
 ## Product and architecture safeguards
 

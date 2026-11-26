@@ -1,6 +1,6 @@
 # Active execution contract — VME B01-S2 pilot
 
-Authority: AP-018, user VME adoption/pilot instruction. S2 implementation authorized; S3/S4 explicitly excluded. PR #9 already merged at 4d8e843 after prior exact-head/base/clean verification; current readback matches reviewed head 3369d05fa708df390c4cebe8ca5ff120e288294c and base b296199. Do not merge it again. PR #10 remains a separate unmerged batch proposal, not authority for S3/S4.
+Authority: AP-018, user VME adoption/pilot instruction. S2 implementation authorized; S3/S4 explicitly excluded. PR #9 already merged at 4d8e843 after prior exact-head/base/clean verification; current readback matches reviewed head 3369d05fa708df390c4cebe8ca5ff120e288294c and base b296199. Do not merge it again. PR #10 is now merged documentation, a separate batch proposal, not authority for S3/S4.
 
 Scope: implement only backend/day_backend/domain/plan_cancellation.py and backend/tests/test_plan_cancellation.py, following docs/development/tasks/b01-plan-cancellation-proposal.md exactly, including internal version/precedence/retry choices now authorized by this pilot. Frozen snapshots/outcomes, organizer -> stale -> closure, UTC supplied clock, no mutation; applied cancellation True/+1 version, rejected None/0. Test S1 composition without changing S1. Trusted inputs do not establish database concurrency/atomicity or authentication.
 
@@ -14,7 +14,7 @@ Measurement start: 2026-11-25 13:56:55 UTC (tool clock). Count documentation pat
 
 ## Checkpoint evidence and efficiency
 
-Writer commit 54d6b38 integrated as 9750ec8; ownership returned, clean writer worktree. Tests-first RED: targeted pytest exited2 on missing cancellation module, 0 collected/1 error, 0.12s before source existed. First implementation passed; no source corrective iterations. Initial root uv command lacked pyproject; corrected backend cwd with no file impact. Approved lock/sync passed. Manager after integration: targeted103 passed (0.14s), full232 passed (0.73s), warnings errors. Writer full232 passed (1.00s). Whitespace/checksum/executable allowlist passed; S1/HTTP/dependencies/workflows/database/Android unchanged. Independent /root/vme_verify completed code/test/architecture review at9750ec8 without actionable findings, independently passed lock/sync, targeted103(.14s)/full232(1.15s), -Werror; no corrections needed. No human acceptance claimed.
+Writer commit 54d6b38 integrated as 9750ec8; ownership returned, clean writer worktree. Tests-first RED: targeted pytest exited2 on missing cancellation module, 0 collected/1 error, 0.12s before source existed. First implementation passed; no source corrective iterations. Initial root uv command lacked pyproject; corrected backend cwd with no file impact. Approved lock/sync passed. Manager after integration: targeted103 passed (0.14s), full232 passed (0.73s), warnings errors. Writer full232 passed (1.00s). Whitespace/checksum/executable allowlist passed; S1/HTTP/dependencies/workflows/database/Android unchanged. Independent /root/vme_verify completed code/test/architecture review at9750ec8 without actionable findings, independently passed lock/sync, targeted103(.14s)/full232(1.15s), -Werror; no corrections needed. User subsequently authorized conflict resolution and merge under AP-019 on 2026-11-26.
 
 | Observable metric, delivery scope | VME S2 pilot | S1 implementation delivery |
 | --- | --- | --- |
@@ -29,4 +29,8 @@ Writer commit 54d6b38 integrated as 9750ec8; ownership returned, clean writer wo
 
 Counts differ in task complexity and test parametrization; no causal speed, token or cost saving claim. Source counts from actual Git diffs, S1 evidence consulted only for this comparison. No runtime/DB concurrency claims. Final recovery state and independent review follow at acceptance handoff; only human acceptance/merge remains intended blocker, S3/S4 excluded.
 
-Final recovery: workflow commit a37b9bd, pilot commit9750ec8, checkpoint records committed separately. Writer and reviewer worktrees preserved; no overlapping ownership. [PR #11](https://github.com/adityacheruku/DAY/pull/11) published open/unmerged; stop for human acceptance before merging. S3/S4 untouched.
+Final recovery: workflow commit a37b9bd, pilot commit9750ec8, checkpoint records committed separately. Writer and reviewer worktrees preserved; no overlapping ownership. [PR #11](https://github.com/adityacheruku/DAY/pull/11) merge authorized by the user under AP-019; main documentation conflicts resolved without executable changes. S3/S4 untouched.
+
+## AP-019 merge recovery
+
+User requested PR #11 conflict resolution and merge on 2026-11-26. Main advanced to c72e5e7 through documentation PR #10. Resolved five Markdown conflicts preserving main milestone/contracts/AP-017/D-041/D-042 plus VME/AP-018 (decision renumbered D-043 to avoid collision) and S2. No executable bytes changed from reviewed 7d4a487. Run targeted/full tests and independent conflict review before push/merge; verify remote main afterward. No S3/S4 work authorized.
