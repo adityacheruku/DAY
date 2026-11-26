@@ -1,6 +1,8 @@
 # Current phase status
 
-**AP-017: milestone workflow adopted; B01 Domain Core contract preparation only. Implementation awaits human batch approval.**
+**AP-018/AP-019: VME S2 pilot implemented and reviewed; user authorized conflict resolution and PR #11 merge. S3/S4 remain gated.**
+
+[TASK_SPEC](../../TASK_SPEC.md) is the active execution/recovery contract; it supersedes earlier preparation-only limits for S2. PR #10 documentation merged on main at c72e5e7. Its milestone records are preserved; VME governs current execution.
 
 ## Active milestone
 
@@ -14,6 +16,6 @@
 
 ## Blockers and next action
 
-[Reviewed preparation PR #10](https://github.com/adityacheruku/DAY/pull/10) is open and unmerged. Human approval of the consolidated batch contract is required before S2/S3/S4/I1. Authentication, UI, persistence, migrations, API endpoints and frozen OpenAPI remain excluded. D-020–D-023 eligibility/identity/phone blockers are unchanged; these pure evaluators do not resolve them. Database concurrency/uniqueness/atomicity requires separate persistence authorization and evidence. CI activation/spending/deployment remain gated.
+[Reviewed preparation PR #10](https://github.com/adityacheruku/DAY/pull/10) merged at c72e5e7. Separate approval is still required for S3/S4/I1. Authentication, UI, persistence, migrations, API endpoints and frozen OpenAPI remain excluded. D-020–D-023 eligibility/identity/phone blockers are unchanged; these pure evaluators do not resolve them. Database concurrency/uniqueness/atomicity requires separate persistence authorization and evidence. CI activation/spending/deployment remain gated.
 
 At session start read AGENTS, this file, decision register, active plan and relevant domain specifications only; read historical evidence only when needed. Previous detailed phase snapshots remain in Git history and linked [S1 evidence](../development/reviews/b01-s1.md)/[S2 proposal evidence](../development/reviews/b01-s2-proposal.md). Preserve history; do not re-request existing approvals or infer new ones from reviewer acceptance.

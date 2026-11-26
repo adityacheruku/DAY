@@ -1,0 +1,36 @@
+# Active execution contract — VME B01-S2 pilot
+
+Authority: AP-018, user VME adoption/pilot instruction. S2 implementation authorized; S3/S4 explicitly excluded. PR #9 already merged at 4d8e843 after prior exact-head/base/clean verification; current readback matches reviewed head 3369d05fa708df390c4cebe8ca5ff120e288294c and base b296199. Do not merge it again. PR #10 is now merged documentation, a separate batch proposal, not authority for S3/S4.
+
+Scope: implement only backend/day_backend/domain/plan_cancellation.py and backend/tests/test_plan_cancellation.py, following docs/development/tasks/b01-plan-cancellation-proposal.md exactly, including internal version/precedence/retry choices now authorized by this pilot. Frozen snapshots/outcomes, organizer -> stale -> closure, UTC supplied clock, no mutation; applied cancellation True/+1 version, rejected None/0. Test S1 composition without changing S1. Trusted inputs do not establish database concurrency/atomicity or authentication.
+
+Ownership: Manager /root owns AGENTS.md, TASK_SPEC.md and checkpoint governance only. Single Backend writer /root/b01_backend owns both new executable paths in isolated /workspace/day-vme-writer, branch worker/vme-s2; may commit those paths only. Independent /root/vme_verify is read-only High domain/architecture/code/evidence reviewer in separate detached worktree. Fresh focused inputs: this contract, reviewed S2 proposal, accepted B01 rules and S1 module/tests only as needed. No other agents needed. Actual inherited runtime models undisclosed.
+
+Success: write failing acceptance tests first, record real red result, implement and loop until targeted and full default backend pytest pass with -W error, approved uv0.13.9/Python3.12.16. Run uv lock --check, uv sync --locked; targeted tests/test_plan_cancellation.py and full backend suite; repeat affected checks after corrections/integration. Verify exact two executable additions, frozen OpenAPI SHA256 f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b and unchanged S1/wiring/dependencies/workflows/database/Android. No persistence/endpoints/auth/UI/migrations/dependencies. Independent review of actual integrated diff and evidence required; correct findings autonomously within scope.
+
+Recovery: baseline 4d8e8439e1842669b88e4344f500a002d8874ea8. Pilot implemented; writer explicitly handed ownership to Manager; independent review completed without actionable findings. Manager integrates scoped commit, updates this recovery state/checkpoint records once, publishes one reviewed PR with separate workflow and pilot commits, stops for human acceptance before merge. No routine repeated worker documents. Escalate unresolved requirements, sensitive decisions, scope expansion or unresolvable blockers only.
+
+Measurement start: 2026-11-25 13:56:55 UTC (tool clock). Count documentation paths, approval interactions, agent dispatches, elapsed time, executable diff, test results/findings; tokens only if exposed. Compare S1 only where recorded; no inferred savings.
+
+## Checkpoint evidence and efficiency
+
+Writer commit 54d6b38 integrated as 9750ec8; ownership returned, clean writer worktree. Tests-first RED: targeted pytest exited2 on missing cancellation module, 0 collected/1 error, 0.12s before source existed. First implementation passed; no source corrective iterations. Initial root uv command lacked pyproject; corrected backend cwd with no file impact. Approved lock/sync passed. Manager after integration: targeted103 passed (0.14s), full232 passed (0.73s), warnings errors. Writer full232 passed (1.00s). Whitespace/checksum/executable allowlist passed; S1/HTTP/dependencies/workflows/database/Android unchanged. Independent /root/vme_verify completed code/test/architecture review at9750ec8 without actionable findings, independently passed lock/sync, targeted103(.14s)/full232(1.15s), -Werror; no corrections needed. User subsequently authorized conflict resolution and merge under AP-019 on 2026-11-26.
+
+| Observable metric, delivery scope | VME S2 pilot | S1 implementation delivery |
+| --- | --- | --- |
+| Documentation paths changed | 6 (AGENTS, TASK_SPEC, phase, register, approval log, backlog) | 7, measured a8d256c..5807f30 |
+| Human implementation approval messages | 1; no additional approval requested during work | 1; later acceptance/merge excluded from both |
+| Agent task dispatches | 2: one writer follow-up, one fresh reviewer spawn; Manager excluded | 4 initial implementation/review roles; follow-ups not exhaustively counted |
+| Executable diff | 2 new files, +312/-0 lines (85 module,227 tests) | 2 new files, +369/-0 lines (139 module,230 tests) |
+| Targeted/full default backend tests | 103/232 passed | 119/129 passed, independently repeated |
+| Review findings | 0 actionable | 1 low governance formatting issue corrected/verified |
+| Duration | Tool clock start13:56:55 UTC; integration checkpoint14:00:17 UTC =3m22s, not total delivery duration; PR publication14:01:36 UTC =4m41s from start | Comparable clock-bounded total unavailable |
+| Tokens/cost | Not exposed | Not exposed |
+
+Counts differ in task complexity and test parametrization; no causal speed, token or cost saving claim. Source counts from actual Git diffs, S1 evidence consulted only for this comparison. No runtime/DB concurrency claims. Final recovery state and independent review follow at acceptance handoff; only human acceptance/merge remains intended blocker, S3/S4 excluded.
+
+Final recovery: workflow commit a37b9bd, pilot commit9750ec8, checkpoint records committed separately. Writer and reviewer worktrees preserved; no overlapping ownership. [PR #11](https://github.com/adityacheruku/DAY/pull/11) merge authorized by the user under AP-019; main documentation conflicts resolved without executable changes. S3/S4 untouched.
+
+## AP-019 merge recovery
+
+User requested PR #11 conflict resolution and merge on 2026-11-26. Main advanced to c72e5e7 through documentation PR #10. Resolved five Markdown conflicts preserving main milestone/contracts/AP-017/D-041/D-042 plus VME/AP-018 (decision renumbered D-043 to avoid collision) and S2. No executable bytes changed from reviewed 7d4a487. Post-resolution targeted103/full232 passed with -W error (0.16s/0.82s). Independent review confirmed unchanged executable bytes and preservation of main records; low finding VME-M1 (separated decision table row) corrected. Verify final remote main after authorized merge. No S3/S4 work authorized.

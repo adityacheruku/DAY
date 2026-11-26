@@ -58,6 +58,7 @@ No worker grants human approvals. Manager records evidence and changes status on
 | D-040 | Approved | Human acceptance and integration of B01-S1 | AP-016; PR #8 exact-head conditions verified, merged at b296199c9cf7a235f77f261547991f7923278022 with identical fetched tree. Next proposal preparation only; implementation remains gated. |
 | D-041 | Approved | Milestone-based orchestration and documentation PR #9 integration | AP-017; 3–5 reviewed bounded tasks, exclusive worktrees, focused + integration checks, risk-based independent review, one concise plan/log/report and one human acceptance PR per milestone. PR #9 merged at 4d8e843. Batch preparation does not authorize implementation. |
 | D-042 | Proposed | B01 Domain Core consolidated execution boundary and internal choices | [Active contract](../development/milestones/b01-domain-core.md), S2/S3/S4/I1. Versioned cancellation follows reviewed S2; resize no-op/precedence and creation scoped lifetime lookup/precedence/version effects are proposed internal choices. Human batch approval pending; no HTTP/identity/persistence policy adopted. |
+| D-043 | Approved | VME workflow and S2 pilot | AP-018; TASK_SPEC is active execution contract, executable success criteria/test-first loops, one writer and independent verification, checkpoint governance updates. S2 only; S3/S4 remain gated; AP-019 subsequently authorized PR #11 merge. PR #10 is merged documentation; its batch implementation remains gated. AP-019 authorizes conflict resolution and PR #11 merge. |
 
 ## Specific supersessions and conflict resolution
 
