@@ -11,7 +11,7 @@ AP-017 adopts milestone workflow and authorizes consolidated preparation only. [
 | Milestone | State | Next action |
 | --- | --- | --- |
 | B01 Domain Core (S1/S2/S3/S4/I1) | done (accepted and merged) | Merged at `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2`; acceptance checkpoint `08a756100fca97fe5ac38ee0404460b3c04cdd0b` carried into [TASK_SPEC](../../TASK_SPEC.md). |
-| B02 Eligibility and Public-Age Proposal | in_review, awaiting Codex Cloud review and human decisions | [b02-eligibility-public-age-proposal.md](../product/decisions/b02-eligibility-public-age-proposal.md) prepared under `AP-020`; `D-020`/`D-021` remain Blocked pending human decisions. |
+| B02 Eligibility and Public-Age Proposal | in_review, awaiting Codex Cloud re-review and human decisions | [b02-eligibility-public-age-proposal.md](../product/decisions/b02-eligibility-public-age-proposal.md) updated for `AP-021` (India region only) and `B02-N1`–`B02-N6`; recommends deferring method selection pending bounded research; `D-020`/`D-021` remain Blocked. |
 
 ## Phase 2A — authorized documentation only
 

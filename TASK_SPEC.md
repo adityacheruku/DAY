@@ -79,7 +79,7 @@ Recovery state: Batch implemented, verified, committed in reviewable S4/I1/gover
 
 ## B02 eligibility (18+) and public-age design proposal — active contract (`AP-020`)
 
-Authority: User authorized full B02 research and design-proposal completion on 2026-11-26 (`AP-020`) from verified `main` baseline `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2` (private repo `adityacheruku/DAY`).
+Authority: User authorized full B02 research and design-proposal completion on 2026-11-26 (`AP-020`) from verified `main` baseline `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2` (private repo `adityacheruku/DAY`). On 2026-11-26, the human explicitly confirmed **India** as the initial MVP launch region (`AP-021`, `D-015` region scope only; catalog source/licensing/operations remain Deferred; grants no method, collection, restriction, spending, or implementation approval).
 
 Scope and ownership:
 - Antigravity authors the decision packet and checkpoint records on isolated branch `proposal/b02-eligibility-public-age`:
@@ -93,6 +93,6 @@ Scope and ownership:
 - `D-020` and `D-021` remain **Blocked** until human decisions resolve launch region (`D-015`), assurance method/upstream KYC acceptance (`D-020` / `G-04` / `G-07`), and public-age provenance (`D-021` / `G-02` / `G-06`).
 
 Verification and recovery state:
-- Revised proposal addresses Codex Cloud findings `B02-R1`–`B02-R8` and the user-stated **India** release context (`D-015` formal confirmation still pending).
-- Static verification: relative Markdown links, formatting/trailing whitespace, scope allowlist (6 documentation paths only), absence of personal data/secrets, preserved B01 checkpoint facts (`08a756100fca97fe5ac38ee0404460b3c04cdd0b`), unchanged executable/workflow/Android/database/dependency files, and frozen OpenAPI git blob SHA-256 (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
+- Revised proposal addresses Codex Cloud findings `B02-R1`–`B02-R8` and `B02-N1`–`B02-N6`, records `AP-021` (India initial MVP launch region), withdraws `C2` as default recommendation, recommends deferring `D-020` method selection/activation pending bounded India research and `G-04` standard approval, and keeps `D-020`/`D-021` Blocked.
+- Static verification: relative Markdown links, formatting/trailing whitespace, scope allowlist (6 documentation paths only), absence of abbreviated `.../` URLs or personal data/secrets, preserved B01 checkpoint facts (`08a756100fca97fe5ac38ee0404460b3c04cdd0b`), unchanged executable/workflow/Android/database/dependency files, and frozen OpenAPI git blob SHA-256 (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
 - Independent review: Pending Codex Cloud independent re-verification of the revised PR #14 head before human decisions and merge; Antigravity checks are preparation verification, not independent review.
