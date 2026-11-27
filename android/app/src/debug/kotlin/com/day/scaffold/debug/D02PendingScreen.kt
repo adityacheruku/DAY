@@ -21,11 +21,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,12 +51,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val InkPrimary = Color(0xFF13171C)
-private val InkSecondary = Color(0xFF49454F)
-private val WithdrawRed = Color(0xFFB3261E)
-private val NavSelectedBlue = Color(0xFF1B4EB4)
-private val SurfaceWhite = Color(0xFFFFFFFF)
-private val SubtleDivider = Color(0xFFE6E6E6)
+internal val InkPrimary = Color(0xFF13171C)
+internal val InkSecondary = Color(0xFF49454F)
+internal val WithdrawRed = Color(0xFFB3261E)
+internal val NavSelectedBlue = Color(0xFF1B4EB4)
+internal val SurfaceWhite = Color(0xFFFFFFFF)
+internal val SurfaceSubtle = Color(0xFFF6F7F9)
+internal val SurfaceWarning = Color(0xFFFFF8E6)
+internal val WarningAmberText = Color(0xFF7A4100)
+internal val SubtleDivider = Color(0xFFE6E6E6)
+internal val BorderSubtle = Color(0xFFD0D4DA)
 
 /**
  * Debug-only D02-pending meetup detail screen following the finalized 360x800 layout.
@@ -71,10 +75,17 @@ fun D02PendingScreen(
         modifier = modifier.fillMaxSize(),
         containerColor = SurfaceWhite,
         topBar = {
-            D02TopBar(onBackClick = onBackClick)
+            D02TopBar(
+                title = "Meetup",
+                showBack = true,
+                onBackClick = onBackClick,
+            )
         },
         bottomBar = {
-            D02BottomBar()
+            D02BottomBar(
+                selectedTab = DayTab.Discover,
+                onTabSelected = {},
+            )
         },
     ) { innerPadding ->
         Column(
@@ -90,100 +101,9 @@ fun D02PendingScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp),
             ) {
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Text(
-                    text = "The Glass Comet",
-                    modifier = Modifier.semantics { heading() },
-                    style = TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 32.sp,
-                        lineHeight = 38.sp,
-                        color = InkPrimary,
-                        shadow = null,
-                    ),
+                MeetupHeaderDetails(
+                    meetup = defaultD02JourneyFixtures().first(),
                 )
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                Text(
-                    text = "Lantern Hall",
-                    style = TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 16.sp,
-                        lineHeight = 22.sp,
-                        color = InkPrimary,
-                    ),
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Text(
-                    text = "Sun 6 Dec 2026 · 7:30 PM IST",
-                    style = TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
-                        color = InkPrimary,
-                    ),
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    text = "2 guest places available · Capacity 8",
-                    style = TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 16.sp,
-                        lineHeight = 22.sp,
-                        color = InkPrimary,
-                    ),
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    text = "Capacity excludes the organizer.",
-                    style = TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        color = InkSecondary,
-                    ),
-                )
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                Text(
-                    text = "Organizer",
-                    style = TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 14.sp,
-                        lineHeight = 18.sp,
-                        color = InkSecondary,
-                    ),
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Text(
-                    text = "Mira Sol, 31",
-                    style = TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 16.sp,
-                        lineHeight = 22.sp,
-                        color = InkPrimary,
-                    ),
-                )
-
-                Spacer(modifier = Modifier.height(24.dp))
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -254,35 +174,146 @@ fun D02PendingScreen(
 }
 
 @Composable
-private fun D02TopBar(onBackClick: () -> Unit) {
+internal fun MeetupHeaderDetails(meetup: MeetupFixture) {
+    Spacer(modifier = Modifier.height(20.dp))
+
+    Text(
+        text = meetup.title,
+        modifier = Modifier.semantics { heading() },
+        style = TextStyle(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 32.sp,
+            lineHeight = 38.sp,
+            color = InkPrimary,
+            shadow = null,
+        ),
+    )
+
+    Spacer(modifier = Modifier.height(24.dp))
+
+    Text(
+        text = meetup.venue,
+        style = TextStyle(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Normal,
+            fontSize = 16.sp,
+            lineHeight = 22.sp,
+            color = InkPrimary,
+        ),
+    )
+
+    Spacer(modifier = Modifier.height(4.dp))
+
+    Text(
+        text = meetup.dateTimeLabel,
+        style = TextStyle(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Normal,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            color = InkPrimary,
+        ),
+    )
+
+    Spacer(modifier = Modifier.height(12.dp))
+
+    Text(
+        text = meetup.availabilitySummary,
+        style = TextStyle(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Normal,
+            fontSize = 16.sp,
+            lineHeight = 22.sp,
+            color = InkPrimary,
+        ),
+    )
+
+    Spacer(modifier = Modifier.height(12.dp))
+
+    Text(
+        text = "Capacity excludes the organizer.",
+        style = TextStyle(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Normal,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            color = InkSecondary,
+        ),
+    )
+
+    Spacer(modifier = Modifier.height(24.dp))
+
+    Text(
+        text = "Organizer",
+        style = TextStyle(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Normal,
+            fontSize = 14.sp,
+            lineHeight = 18.sp,
+            color = InkSecondary,
+        ),
+    )
+
+    Spacer(modifier = Modifier.height(4.dp))
+
+    Text(
+        text = meetup.organizerSummary,
+        style = TextStyle(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Normal,
+            fontSize = 16.sp,
+            lineHeight = 22.sp,
+            color = InkPrimary,
+        ),
+    )
+
+    Spacer(modifier = Modifier.height(24.dp))
+}
+
+@Composable
+internal fun D02TopBar(
+    title: String,
+    showBack: Boolean,
+    onBackClick: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(SurfaceWhite)
             .statusBarsPadding()
-            .padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+            .defaultMinSize(minHeight = 56.dp)
+            .padding(
+                start = if (showBack) 4.dp else 16.dp,
+                end = 16.dp,
+                top = 4.dp,
+                bottom = 4.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(
-            onClick = onBackClick,
-            modifier = Modifier
-                .size(48.dp)
-                .semantics { contentDescription = "Back" },
-            colors = IconButtonDefaults.iconButtonColors(
-                containerColor = Color.Transparent,
-                contentColor = InkPrimary,
-            ),
-        ) {
-            BackArrowIcon(
-                color = InkPrimary,
-                modifier = Modifier.size(24.dp),
-            )
+        if (showBack) {
+            IconButton(
+                onClick = onBackClick,
+                modifier = Modifier
+                    .size(48.dp)
+                    .semantics { contentDescription = "Back" },
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = Color.Transparent,
+                    contentColor = InkPrimary,
+                ),
+            ) {
+                BackArrowIcon(
+                    color = InkPrimary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
-
         Text(
-            text = "Meetup",
+            text = title,
+            modifier = Modifier.semantics { if (!showBack) heading() },
             style = TextStyle(
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Normal,
@@ -296,7 +327,10 @@ private fun D02TopBar(onBackClick: () -> Unit) {
 }
 
 @Composable
-private fun D02BottomBar() {
+internal fun D02BottomBar(
+    selectedTab: DayTab,
+    onTabSelected: (DayTab) -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -312,21 +346,24 @@ private fun D02BottomBar() {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BottomNavItem(
-                label = "Discover",
-                selected = true,
+                label = DayTab.Discover.label,
+                selected = selectedTab == DayTab.Discover,
                 modifier = Modifier.weight(1f),
+                onClick = { onTabSelected(DayTab.Discover) },
                 icon = { color -> DiscoverIcon(color = color, modifier = Modifier.size(24.dp)) },
             )
             BottomNavItem(
-                label = "My activity",
-                selected = false,
+                label = DayTab.MyActivity.label,
+                selected = selectedTab == DayTab.MyActivity,
                 modifier = Modifier.weight(1f),
+                onClick = { onTabSelected(DayTab.MyActivity) },
                 icon = { color -> ActivityIcon(color = color, modifier = Modifier.size(24.dp)) },
             )
             BottomNavItem(
-                label = "Profile",
-                selected = false,
+                label = DayTab.Profile.label,
+                selected = selectedTab == DayTab.Profile,
                 modifier = Modifier.weight(1f),
+                onClick = { onTabSelected(DayTab.Profile) },
                 icon = { color -> ProfileIcon(color = color, modifier = Modifier.size(24.dp)) },
             )
         }
@@ -337,6 +374,7 @@ private fun D02BottomBar() {
 private fun BottomNavItem(
     label: String,
     selected: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: @Composable (Color) -> Unit,
 ) {
@@ -344,8 +382,8 @@ private fun BottomNavItem(
     Column(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
-            .clickable(role = Role.Tab, onClick = {})
-            .semantics { this.selected = selected }
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics(mergeDescendants = true) { this.selected = selected }
             .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -367,7 +405,7 @@ private fun BottomNavItem(
 }
 
 @Composable
-private fun BackArrowIcon(color: Color, modifier: Modifier = Modifier) {
+internal fun BackArrowIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val stroke = 2.dp.toPx()
         val w = size.width
@@ -388,7 +426,7 @@ private fun BackArrowIcon(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ClockIcon(color: Color, modifier: Modifier = Modifier) {
+internal fun ClockIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val stroke = 1.8.dp.toPx()
         val radius = size.minDimension * 0.42f
@@ -417,7 +455,88 @@ private fun ClockIcon(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun DiscoverIcon(color: Color, modifier: Modifier = Modifier) {
+internal fun OpenCircleIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.8.dp.toPx()
+        val radius = size.minDimension * 0.42f
+        val center = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(
+            color = color,
+            radius = radius,
+            center = center,
+            style = Stroke(width = stroke),
+        )
+        drawLine(
+            color = color,
+            start = Offset(center.x - radius * 0.45f, center.y),
+            end = Offset(center.x + radius * 0.45f, center.y),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawLine(
+            color = color,
+            start = Offset(center.x, center.y - radius * 0.45f),
+            end = Offset(center.x, center.y + radius * 0.45f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+    }
+}
+
+@Composable
+internal fun CheckCircleIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.8.dp.toPx()
+        val radius = size.minDimension * 0.42f
+        val center = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(
+            color = color,
+            radius = radius,
+            center = center,
+            style = Stroke(width = stroke),
+        )
+        val path = Path().apply {
+            moveTo(center.x - radius * 0.45f, center.y + radius * 0.05f)
+            lineTo(center.x - radius * 0.12f, center.y + radius * 0.38f)
+            lineTo(center.x + radius * 0.48f, center.y - radius * 0.30f)
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
+}
+
+@Composable
+internal fun AlertCircleIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val stroke = 1.8.dp.toPx()
+        val radius = size.minDimension * 0.42f
+        val center = Offset(size.width / 2f, size.height / 2f)
+        drawCircle(
+            color = color,
+            radius = radius,
+            center = center,
+            style = Stroke(width = stroke),
+        )
+        drawLine(
+            color = color,
+            start = Offset(center.x, center.y - radius * 0.42f),
+            end = Offset(center.x, center.y + radius * 0.12f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round,
+        )
+        drawCircle(
+            color = color,
+            radius = stroke * 0.7f,
+            center = Offset(center.x, center.y + radius * 0.45f),
+        )
+    }
+}
+
+@Composable
+internal fun DiscoverIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val stroke = 2.dp.toPx()
         val radius = size.minDimension * 0.28f
@@ -439,7 +558,7 @@ private fun DiscoverIcon(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ActivityIcon(color: Color, modifier: Modifier = Modifier) {
+internal fun ActivityIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val stroke = 1.8.dp.toPx()
         val left = size.width * 0.16f
@@ -477,7 +596,7 @@ private fun ActivityIcon(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ProfileIcon(color: Color, modifier: Modifier = Modifier) {
+internal fun ProfileIcon(color: Color, modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
         val stroke = 1.8.dp.toPx()
         val headRadius = size.minDimension * 0.17f
