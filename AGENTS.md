@@ -8,6 +8,8 @@ AP-018 adopts VME and authorizes the S2 cancellation pilot under the reviewed PR
 
 ## Mandatory execution
 
+Follow the [review and handoff standard](docs/agents/review-handoff-standard.md) when preparing batches, evidence and correction handoffs; it defines outcome/method/result reporting and verification claim limits.
+
 - Think before coding: clarify the exact behavior, assumptions, failure cases and smallest surgical diff.
 - Define executable success criteria in TASK_SPEC; write failing tests first where practical and record observed red/green evidence.
 - Execute autonomous edit-test-fix loops; rerun focused checks after changes and integration/full checks after combining behavior.
