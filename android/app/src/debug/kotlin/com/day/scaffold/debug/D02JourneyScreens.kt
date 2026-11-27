@@ -1066,7 +1066,7 @@ private fun ReviewerPanelDialog(
                 HorizontalDivider(thickness = 1.dp, color = SubtleDivider)
 
                 Text(
-                    text = "Unresolved visual spec & policy notes: accepted master palette (#13171C, #1B4EB4, #B3261E) differs from MainActivity Material defaults and stays unchanged here. Post-submit dismissal behavior (B04/D-019) remains unresolved.",
+                    text = "Unresolved visual spec & policy notes: accepted-master colors (#FFFFFF, #13171C, #49454F, #B3261E, #1B4EB4, #E6E6E6) differ from earlier approved tokens (primary #1F4E79, background #F6F7F9, text #1B1F23, outline #6B7280) and remain unchanged here. Post-submit dismissal behavior (B04/D-019) remains unresolved.",
                     style = TextStyle(
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.Normal,

@@ -41,10 +41,10 @@ adb shell am start -n com.day.scaffold/.debug.DebugD02JourneyActivity
 adb shell am start -n com.day.scaffold/.debug.DebugD02JourneyActivity --ez clean_preview true
 ```
 
-Run the portable emulator verification harness from `android/` (pass `--serial <emulator-id>`, `--adb`, `--aapt`, or `--output-dir` as needed; relies on `ANDROID_HOME` / `PATH` by default and restores font scale and accessibility settings on exit):
+Run the portable emulator verification harness from `android/` (pass `--serial <emulator-id>`, `--adb`, `--aapt`, or `--output-dir` as needed; relies on `ANDROID_HOME` / `PATH` by default and restores font scale and accessibility settings on exit; omit `--skip-install` for provenance-verified APK runs):
 
 ```sh
 python tests/run_d02_journey.py
 ```
 
-Visual palette note: the debug `D02-pending` master uses explicit light tokens (`#FFFFFF`, `#13171C`, `#49454F`, `#B3261E`, `#1B4EB4`, `#E6E6E6`), whereas `MainActivity` uses Material 3 default `lightColorScheme`/`darkColorScheme`. This discrepancy remains an unresolved visual specification choice outside the debug journey scope. See [review-evidence/d02-journey/README.md](review-evidence/d02-journey/README.md) for current provenance and screenshots.
+Visual palette note: the accepted debug `D02-pending` master colors (`#FFFFFF` background, `#13171C` primary ink, `#49454F` secondary ink, `#B3261E` withdraw red, `#1B4EB4` active blue, `#E6E6E6` divider) differ from earlier approved visual tokens (primary `#1F4E79`, background `#F6F7F9`, text `#1B1F23`, outline `#6B7280`). No palette reconciliation or recoloring is performed here; reconciling those token sets remains an unresolved visual specification choice. See [review-evidence/d02-journey/README.md](review-evidence/d02-journey/README.md) for current provenance, verified checks, and remaining accessibility limitations.

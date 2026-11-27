@@ -52,8 +52,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// Accepted D02-pending master palette tokens (preserved intentionally unchanged; differs from
-// MainActivity default Material 3 lightColorScheme baseline pending final token specification).
+// Accepted D02-pending master palette (preserved unchanged; reconciliation against earlier
+// approved tokens—primary #1F4E79, background #F6F7F9, text #1B1F23, outline #6B7280—is unresolved).
 internal val InkPrimary = Color(0xFF13171C)
 internal val InkSecondary = Color(0xFF49454F)
 internal val WithdrawRed = Color(0xFFB3261E)
