@@ -71,3 +71,75 @@ Verification evidence (isolated `uv 0.13.9` and `CPython 3.12.16` in `backend/`)
 - Frozen OpenAPI git blob SHA-256 verified unchanged: `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`.
 
 Recovery state: Batch implemented, verified, committed in reviewable S4/I1/governance commits, and submitted as one unmerged PR for Codex Cloud independent inspection and testing before human acceptance.
+
+## B01-S4/I1 accepted checkpoint (carried from `08a756100fca97fe5ac38ee0404460b3c04cdd0b`)
+
+- Separate checkpoint branch `checkpoint/b01-s4-i1-accepted` (`08a756100fca97fe5ac38ee0404460b3c04cdd0b`, untouched/unmerged) records human acceptance and merge of PR #13 (`09564f2be7309f464ee74d047137f9408b316847`) onto `main` at `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2` on 2026-11-26.
+- Independent verification on the accepted head passed `uv 0.13.9`/`Python 3.12.16` lock check/sync, S4 144, composition 5, full default backend 582 (`-W error`), and a supplementary 7,800-case creation/coherence/precedence/purity matrix, with only the 4 allowed paths changed, S1/S2/S3 byte-identical, and frozen OpenAPI SHA-256 `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`. Pure sequential tests do not establish durable uniqueness, database concurrency, or atomicity.
+
+## B02 eligibility (18+) and public-age design proposal — active contract (`AP-020`)
+
+Authority: User authorized full B02 research and design-proposal completion on 2026-11-26 (`AP-020`) from verified `main` baseline `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2` (private repo `adityacheruku/DAY`). On 2026-11-26, the human explicitly confirmed **India** as the initial MVP launch region (`AP-021`, `D-015` region scope only; catalog source/licensing/operations remain Deferred; grants no method, collection, restriction, spending, or implementation approval).
+
+Scope and ownership:
+- Antigravity authors the decision packet and checkpoint records on isolated branch `proposal/b02-eligibility-public-age`:
+  - `docs/product/decisions/b02-eligibility-public-age-proposal.md`
+  - `TASK_SPEC.md`
+  - `docs/development/task-backlog.md`
+  - `docs/governance/phase-status.md`
+  - `docs/governance/decision-register.md`
+  - `docs/governance/approval-gates.md`
+- Excluded: product implementation, provider activation/signup/live testing, personal-data collection, `docs/api/openapi.yaml` edits, database migrations, Android screens, dependency/lockfile edits, B03 implementation, hosted CI activation, spending, merge, and deployment.
+- `D-020` and `D-021` remain **Blocked** until human decisions resolve assurance method/standard (`D-020` / `G-04` / `G-07`, and `G-02` if applicable) and public-age provenance/missed-confirmation policy (`D-021` / `G-05` / `G-06`). Initial launch region (`D-015` India) is already confirmed under `AP-021`; catalog operations remain Deferred.
+
+Verification and recovery state:
+- Revised proposal addresses Codex Cloud findings `B02-R1`–`B02-R8` and `B02-N1`–`B02-N6`, records `AP-021` (India initial MVP launch region), withdraws `C2` as default recommendation, recommends deferring `D-020` method selection/activation pending bounded India research and `G-04` standard approval, and keeps `D-020`/`D-021` Blocked.
+- Static verification: relative Markdown links, formatting/trailing whitespace, scope allowlist (6 documentation paths only), absence of abbreviated `.../` URLs or personal data/secrets, preserved B01 checkpoint facts (`08a756100fca97fe5ac38ee0404460b3c04cdd0b`), unchanged executable/workflow/Android/database/dependency files, and frozen OpenAPI git blob SHA-256 (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
+- Independent review: Pending Codex Cloud independent re-verification of the revised PR #14 head before human decisions and merge; Antigravity checks are preparation verification, not independent review.
+
+## B03 authentication, phone-verification, linking, and recovery proposal (`AP-022`)
+
+Authority: User directed proceeding to a bounded B03 authentication-design proposal on 2026-11-26 (`AP-022`), followed by Codex Cloud correction batches (`B03-R1`–`B03-R8` at `3fa3b76`, then `B03-C1`–`B03-C5`) on PR #15.
+
+Process & baseline record (process correction):
+- Requested `main` baseline: `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2`
+- Actual stacked PR base: `45e65ed034870411047e123ef1a9cddc8db894ae` (branch `proposal/b02-eligibility-public-age`, unmerged PR #14)
+- Reviewed PR #15 heads prior to this correction batch: `1990dc48841a058836192bf9a1d9ca0db23b4898`, then `3fa3b767b786b922862d0222508b901821144d69`
+- Stacking disclosure: Branching `proposal/b03-auth-phone-linking` from unmerged PR #14 head `45e65ed034870411047e123ef1a9cddc8db894ae` instead of `main` (`91450e631b5dc8f7f3c89f20294bdc84e58dc5e2`) was an authoring choice—not prior authorization to stack branches—and creates a merge-order dependency on unmerged PR #14 (`B02`). Reviewed commit history and stack base are preserved without force-pushing, merging, or retargeting.
+
+Scope and ownership:
+- Antigravity owns the documentation-only B03 correction batch on `proposal/b03-auth-phone-linking`:
+  - `docs/product/decisions/b03-auth-phone-linking-proposal.md`
+  - `TASK_SPEC.md`
+  - `docs/development/task-backlog.md`
+  - `docs/governance/phase-status.md`
+  - `docs/governance/decision-register.md`
+  - `docs/governance/approval-gates.md` (already recorded `AP-022` in earlier commit; unchanged in B02 base files)
+- Models B02 eligibility strictly as an unresolved external dependency (`D-020`/`D-021` remain Blocked; B02 proposal bytes remain identical to `45e65ed034870411047e123ef1a9cddc8db894ae`); keeps `D-022` Blocked and `D-023` Deferred; keeps automated heuristic recycled-number reassignment unresolved; treats Google Play Integrity API as an evaluated optional pre-gate; makes no API/schema/Android/backend/frontend edits; authorizes no spending, DLT registration, or implementation.
+
+Verification and recovery state:
+- Revised proposal and governance updates address Codex Cloud findings `B03-R1`–`B03-R8` and `B03-C1`–`B03-C5`, plus the PR #15 stacking baseline process correction.
+- Static verification: relative Markdown links, formatting/trailing whitespace, scope allowlist (6 B03 paths only from `45e65ed034870411047e123ef1a9cddc8db894ae`), unmodified B02 proposal bytes, no abbreviated `.../` URLs, preserved B01 checkpoint facts (`08a756100fca97fe5ac38ee0404460b3c04cdd0b`), unchanged executable/workflow/Android/database/dependency files, and frozen OpenAPI git blob SHA-256 (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
+- Independent review: Pending Codex Cloud independent re-review of the revised PR #15 head before human decisions (`D-022`/`D-023`) and merge.
+
+## Debug-only D02 withdrawal journey & PR #16 corrections (`PR16-R1`–`PR16-R5`, `PR16-C1`–`PR16-C4`)
+
+Authority & refs:
+- User authorized continuing the debug-only D02 withdrawal journey from accepted `D02-pending` master `aac6b9cba35f69b6b1d65df8a8856e9e11066538` and addressing Codex Cloud findings `PR16-R1`–`PR16-R5` and `PR16-C1`–`PR16-C4` on draft [PR #16](https://github.com/adityacheruku/DAY/pull/16).
+- Base (`main`): `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2`; prior reviewed heads: `c512c221271e9dfe189a63c6d5bd49618d77c311`, `1522f3f4383a9c83262db1f6f2e9592e85a3e391` (`R1`–`R5` code/harness), `510596eb68297e75d0580bd84d13e1d5865c9b9f` (prior evidence head); `C1`–`C4` source/harness commit: `10e5abf61a908a067fe7957100e3c995b9b41b7d` (followed by separate evidence/closure commit).
+
+Allowed correction scope:
+- Debug Android source set only (`android/app/src/debug/**`), `android/tests/run_d02_journey.py`, `android/README.md`, `android/review-evidence/d02-journey/**`, and `TASK_SPEC.md`.
+- Release Android sources (`android/app/src/main/**`), dependencies/Gradle pins, backend, real auth/persistence/networking, and frozen `docs/api/openapi.yaml` (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`) remain unchanged.
+
+| Finding | Correction & Evidence | Remaining Limitation / Unresolved Choice |
+| --- | --- | --- |
+| `PR16-R1` | Added per-meetup `hasUnresolvedWithdrawal` guard and idempotent `confirmWithdrawal` / `resolveCheckAsStillPending` reducers in `D02JourneyModels.kt`; `Confirm -> Unknown -> Check -> Still pending` keeps guard active and exposes only `"Check latest status"`. Verified repeated checks and Back navigation keep `sentWithdrawalCount == 1`. | Conclusive pre-withdrawal rejection is not modelled automatically without a real backend transport contract. |
+| `PR16-R2` | Removed claims of durable background processing/server dispatch; moved simulation/policy disclosures into `ReviewerPanelDialog`, `android/README.md`, and `android/review-evidence/d02-journey/README.md`; verified process recreation resets in-memory fixtures. | Terminality and sent-operation continuity exist only within the retained in-memory fixture session. |
+| `PR16-R3` | Restored approved copy (`"Express interest"`, `"Awaiting organizer approval. No place is reserved."`, `"Withdraw your request?"`, `"You cannot submit another request for this meetup, even if places become available."`, `"Keep request"`, `"Withdraw request"`, `"We could not confirm the result. Check the latest status."`). | Final production product copy remains governed by `B01`/`B04` review. |
+| `PR16-R4` / `PR16-C4` | Separated `clean_preview` mode from `ReviewerPanelDialog`; kept `Profile` limited to `"Aarav Mehta, 28"`; preserved master colors unchanged; corrected all disclosures to contrast accepted-master colors (`#FFFFFF`, `#13171C`, `#49454F`, `#B3261E`, `#1B4EB4`, `#E6E6E6`) against earlier approved tokens (`primary #1F4E79`, `background #F6F7F9`, `text #1B1F23`, `outline #6B7280`), removing irrelevant Material default references. | Reconciling accepted-master colors vs earlier approved tokens remains an unresolved visual specification choice. |
+| `PR16-R5` / `PR16-C1`–`C3` | Updated `run_d02_journey.py` (`10e5abf`, SHA-256 `e0dacac2f7b834aa31c5c4fb841c0b26d10b7dbcfb50b28fdcf5ec920be905ce`): bound `assert_selected_tab` + negative `--self-test-only` regression, full `Confirm -> Unknown -> Check -> Still pending -> Check -> Still unknown -> Check -> Still pending -> Check -> Confirmed withdrawn` sequence (`sent=1`), navigate-away/back terminality check, fresh APK install provenance (`verified_fresh_install_of_recorded_apk`; `--skip-install` marked `unverified`), honest TalkBack/accessibility split, and repaired exact commit provenance (`1522f3f4383a9c83262db1f6f2e9592e85a3e391` & `10e5abf61a908a067fe7957100e3c995b9b41b7d`). | TalkBack swipe reading order, modal swipe traversal containment, focus return to initiating `"Withdraw request"`, and speech/earcons/live announcements remain **unverified** (only `TalkBackService` binding, geometry/labels, modal hierarchy exclusion, and keyboard TAB/Back focus were verified; `LiveRegionMode.Polite` declared in source). |
+
+Verification & recovery state:
+- Source/harness commit `10e5abf61a908a067fe7957100e3c995b9b41b7d` built `app-debug.apk` SHA-256 `f44926b10bfb15bf914e490dda7e980d425a85b8a69e388b33db7fc089968c53` (`11,608,970` bytes); `:app:assembleDebug :app:lintDebug :app:testDebugUnitTest` passed (`0` lint errors, `4` warnings: `GradleDependency`, `ModifierParameter`, `DataExtractionRules`, `MissingApplicationIcon`; `NO-SOURCE` unit tests); `python tests/run_d02_journey.py` freshly installed and passed on `emulator-5554` (`Pixel_6a`, Android 13 / API 33, `420 dpi`, `1080x2400`) with font/accessibility settings restored cleanly.
+- Pending Codex Cloud bounded closure verification of revised draft PR #16 head; PR remains draft/unmerged.
