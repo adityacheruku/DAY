@@ -96,3 +96,28 @@ Verification and recovery state:
 - Revised proposal addresses Codex Cloud findings `B02-R1`–`B02-R8` and `B02-N1`–`B02-N6`, records `AP-021` (India initial MVP launch region), withdraws `C2` as default recommendation, recommends deferring `D-020` method selection/activation pending bounded India research and `G-04` standard approval, and keeps `D-020`/`D-021` Blocked.
 - Static verification: relative Markdown links, formatting/trailing whitespace, scope allowlist (6 documentation paths only), absence of abbreviated `.../` URLs or personal data/secrets, preserved B01 checkpoint facts (`08a756100fca97fe5ac38ee0404460b3c04cdd0b`), unchanged executable/workflow/Android/database/dependency files, and frozen OpenAPI git blob SHA-256 (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
 - Independent review: Pending Codex Cloud independent re-verification of the revised PR #14 head before human decisions and merge; Antigravity checks are preparation verification, not independent review.
+
+## B03 authentication, phone-verification, linking, and recovery proposal (`AP-022`)
+
+Authority: User directed proceeding to a bounded B03 authentication-design proposal on 2026-11-26 (`AP-022`), followed by Codex Cloud correction batches (`B03-R1`–`B03-R8` at `3fa3b76`, then `B03-C1`–`B03-C5`) on PR #15.
+
+Process & baseline record (process correction):
+- Requested `main` baseline: `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2`
+- Actual stacked PR base: `45e65ed034870411047e123ef1a9cddc8db894ae` (branch `proposal/b02-eligibility-public-age`, unmerged PR #14)
+- Reviewed PR #15 heads prior to this correction batch: `1990dc48841a058836192bf9a1d9ca0db23b4898`, then `3fa3b767b786b922862d0222508b901821144d69`
+- Stacking disclosure: Branching `proposal/b03-auth-phone-linking` from unmerged PR #14 head `45e65ed034870411047e123ef1a9cddc8db894ae` instead of `main` (`91450e631b5dc8f7f3c89f20294bdc84e58dc5e2`) was an authoring choice—not prior authorization to stack branches—and creates a merge-order dependency on unmerged PR #14 (`B02`). Reviewed commit history and stack base are preserved without force-pushing, merging, or retargeting.
+
+Scope and ownership:
+- Antigravity owns the documentation-only B03 correction batch on `proposal/b03-auth-phone-linking`:
+  - `docs/product/decisions/b03-auth-phone-linking-proposal.md`
+  - `TASK_SPEC.md`
+  - `docs/development/task-backlog.md`
+  - `docs/governance/phase-status.md`
+  - `docs/governance/decision-register.md`
+  - `docs/governance/approval-gates.md` (already recorded `AP-022` in earlier commit; unchanged in B02 base files)
+- Models B02 eligibility strictly as an unresolved external dependency (`D-020`/`D-021` remain Blocked; B02 proposal bytes remain identical to `45e65ed034870411047e123ef1a9cddc8db894ae`); keeps `D-022` Blocked and `D-023` Deferred; keeps automated heuristic recycled-number reassignment unresolved; treats Google Play Integrity API as an evaluated optional pre-gate; makes no API/schema/Android/backend/frontend edits; authorizes no spending, DLT registration, or implementation.
+
+Verification and recovery state:
+- Revised proposal and governance updates address Codex Cloud findings `B03-R1`–`B03-R8` and `B03-C1`–`B03-C5`, plus the PR #15 stacking baseline process correction.
+- Static verification: relative Markdown links, formatting/trailing whitespace, scope allowlist (6 B03 paths only from `45e65ed034870411047e123ef1a9cddc8db894ae`), unmodified B02 proposal bytes, no abbreviated `.../` URLs, preserved B01 checkpoint facts (`08a756100fca97fe5ac38ee0404460b3c04cdd0b`), unchanged executable/workflow/Android/database/dependency files, and frozen OpenAPI git blob SHA-256 (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
+- Independent review: Pending Codex Cloud independent re-review of the revised PR #15 head before human decisions (`D-022`/`D-023`) and merge.
