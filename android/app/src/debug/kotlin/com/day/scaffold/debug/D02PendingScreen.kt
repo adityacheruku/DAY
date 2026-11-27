@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +52,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+// Accepted D02-pending master palette tokens (preserved intentionally unchanged; differs from
+// MainActivity default Material 3 lightColorScheme baseline pending final token specification).
 internal val InkPrimary = Color(0xFF13171C)
 internal val InkSecondary = Color(0xFF49454F)
 internal val WithdrawRed = Color(0xFFB3261E)
@@ -276,6 +279,8 @@ internal fun D02TopBar(
     title: String,
     showBack: Boolean,
     onBackClick: () -> Unit,
+    showReviewerAction: Boolean = false,
+    onReviewerClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -313,7 +318,9 @@ internal fun D02TopBar(
 
         Text(
             text = title,
-            modifier = Modifier.semantics { if (!showBack) heading() },
+            modifier = Modifier
+                .weight(1f)
+                .semantics { if (!showBack) heading() },
             style = TextStyle(
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Normal,
@@ -323,6 +330,26 @@ internal fun D02TopBar(
                 shadow = null,
             ),
         )
+
+        if (showReviewerAction && onReviewerClick != null) {
+            TextButton(
+                onClick = onReviewerClick,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .semantics { contentDescription = "Open reviewer panel" },
+            ) {
+                Text(
+                    text = "Reviewer",
+                    style = TextStyle(
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
+                        color = NavSelectedBlue,
+                    ),
+                )
+            }
+        }
     }
 }
 

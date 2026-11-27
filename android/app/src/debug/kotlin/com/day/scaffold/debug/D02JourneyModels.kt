@@ -28,6 +28,8 @@ internal data class MeetupFixture(
     val organizerName: String,
     val organizerAge: Int,
     val status: RequestParticipationState,
+    // Guards against duplicate withdrawal once a simulated submission is sent and unresolved.
+    val hasUnresolvedWithdrawal: Boolean = false,
 ) {
     val availabilitySummary: String
         get() {
@@ -44,6 +46,8 @@ internal data class JourneyUiState(
     val selectedTab: DayTab = DayTab.Discover,
     val activeMeetupId: String? = null,
     val showWithdrawConfirmation: Boolean = false,
+    val showReviewerPanel: Boolean = false,
+    val cleanPreview: Boolean = false,
     val meetups: List<MeetupFixture> = defaultD02JourneyFixtures(),
     val sentWithdrawalCount: Int = 0,
     val preConfirmDismissalCount: Int = 0,
@@ -89,20 +93,112 @@ internal fun defaultD02JourneyFixtures(): List<MeetupFixture> = listOf(
     ),
 )
 
-internal fun JourneyUiState.updateMeetupStatus(
+internal fun JourneyUiState.expressInterest(meetupId: String): JourneyUiState {
+    val target = meetups.firstOrNull { it.id == meetupId } ?: return this
+    if (target.status != RequestParticipationState.NoRequest) return this
+    return updateMeetup(meetupId) { it.copy(status = RequestParticipationState.Pending) }
+}
+
+internal fun JourneyUiState.openWithdrawConfirmation(meetupId: String): JourneyUiState {
+    val target = meetups.firstOrNull { it.id == meetupId } ?: return this
+    if (target.status != RequestParticipationState.Pending || target.hasUnresolvedWithdrawal) {
+        return this
+    }
+    return copy(showWithdrawConfirmation = true)
+}
+
+internal fun JourneyUiState.dismissBeforeConfirmation(): JourneyUiState {
+    if (!showWithdrawConfirmation) return this
+    return copy(
+        showWithdrawConfirmation = false,
+        preConfirmDismissalCount = preConfirmDismissalCount + 1,
+    )
+}
+
+internal fun JourneyUiState.confirmWithdrawal(meetupId: String): JourneyUiState {
+    val target = meetups.firstOrNull { it.id == meetupId } ?: return copy(showWithdrawConfirmation = false)
+    // Idempotent guard: never increment or re-submit once already sent/unresolved or non-pending.
+    if (target.status != RequestParticipationState.Pending || target.hasUnresolvedWithdrawal) {
+        return copy(showWithdrawConfirmation = false)
+    }
+    return updateMeetup(meetupId) {
+        it.copy(
+            status = RequestParticipationState.SubmittingWithdrawal,
+            hasUnresolvedWithdrawal = true,
+        )
+    }.copy(
+        showWithdrawConfirmation = false,
+        sentWithdrawalCount = sentWithdrawalCount + 1,
+    )
+}
+
+internal fun JourneyUiState.checkLatestStatus(meetupId: String): JourneyUiState {
+    val target = meetups.firstOrNull { it.id == meetupId } ?: return this
+    if (!target.hasUnresolvedWithdrawal) return this
+    return updateMeetup(meetupId) {
+        it.copy(status = RequestParticipationState.CheckingStatus)
+    }.copy(statusCheckCount = statusCheckCount + 1)
+}
+
+internal fun JourneyUiState.resolveAsConfirmedWithdrawn(meetupId: String): JourneyUiState {
+    val target = meetups.firstOrNull { it.id == meetupId } ?: return this
+    if (target.status != RequestParticipationState.SubmittingWithdrawal &&
+        target.status != RequestParticipationState.CheckingStatus
+    ) {
+        return this
+    }
+    return updateMeetup(meetupId) {
+        it.copy(
+            status = RequestParticipationState.ConfirmedWithdrawn,
+            hasUnresolvedWithdrawal = false,
+        )
+    }
+}
+
+internal fun JourneyUiState.resolveAsUnknownResult(meetupId: String): JourneyUiState {
+    val target = meetups.firstOrNull { it.id == meetupId } ?: return this
+    if (target.status != RequestParticipationState.SubmittingWithdrawal &&
+        target.status != RequestParticipationState.CheckingStatus
+    ) {
+        return this
+    }
+    return updateMeetup(meetupId) {
+        it.copy(
+            status = RequestParticipationState.UnknownResult,
+            hasUnresolvedWithdrawal = true,
+        )
+    }
+}
+
+internal fun JourneyUiState.resolveCheckAsStillPending(meetupId: String): JourneyUiState {
+    val target = meetups.firstOrNull { it.id == meetupId } ?: return this
+    if (target.status != RequestParticipationState.CheckingStatus) return this
+    // Reading Pending after an uncertain submission does NOT clear the unresolved guard.
+    return updateMeetup(meetupId) {
+        it.copy(
+            status = RequestParticipationState.Pending,
+            hasUnresolvedWithdrawal = true,
+        )
+    }
+}
+
+internal fun JourneyUiState.updateMeetup(
     meetupId: String,
-    newStatus: RequestParticipationState,
+    transform: (MeetupFixture) -> MeetupFixture,
 ): JourneyUiState = copy(
     meetups = meetups.map { meetup ->
-        if (meetup.id == meetupId) meetup.copy(status = newStatus) else meetup
+        if (meetup.id == meetupId) transform(meetup) else meetup
     },
 )
 
-internal fun RequestParticipationState.listStatusLabel(): String = when (this) {
-    RequestParticipationState.NoRequest -> "No request"
-    RequestParticipationState.Pending -> "Pending"
-    RequestParticipationState.SubmittingWithdrawal -> "Submitting withdrawal (sent)"
-    RequestParticipationState.ConfirmedWithdrawn -> "Withdrawn"
-    RequestParticipationState.UnknownResult -> "Status unknown"
-    RequestParticipationState.CheckingStatus -> "Checking latest status"
+internal fun MeetupFixture.listStatusLabel(): String = when {
+    status == RequestParticipationState.Pending && hasUnresolvedWithdrawal ->
+        "Withdrawal unresolved · Check status"
+    status == RequestParticipationState.NoRequest -> "No request"
+    status == RequestParticipationState.Pending -> "Pending"
+    status == RequestParticipationState.SubmittingWithdrawal -> "Withdrawing..."
+    status == RequestParticipationState.ConfirmedWithdrawn -> "Withdrawn"
+    status == RequestParticipationState.UnknownResult -> "Status unknown"
+    status == RequestParticipationState.CheckingStatus -> "Checking status..."
+    else -> "Pending"
 }

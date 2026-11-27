@@ -38,8 +38,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
@@ -51,26 +53,44 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 
 /**
- * Complete debug-only D02 withdrawal journey using controlled synthetic states.
+ * Debug-only D02 withdrawal journey using controlled in-memory synthetic states.
  */
 @Composable
-fun D02JourneyApp(
+internal fun D02JourneyApp(
     onExitApp: () -> Unit,
+    initialCleanPreview: Boolean = false,
+    initialActiveMeetupId: String? = null,
+    initialMeetupStatus: RequestParticipationState? = null,
+    initialUnresolvedGuard: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    var uiState by remember { mutableStateOf(JourneyUiState()) }
+    var uiState by remember {
+        val base = JourneyUiState(
+            cleanPreview = initialCleanPreview,
+            activeMeetupId = initialActiveMeetupId,
+        )
+        val seeded = if (initialActiveMeetupId != null && initialMeetupStatus != null) {
+            base.updateMeetup(initialActiveMeetupId) {
+                it.copy(
+                    status = initialMeetupStatus,
+                    hasUnresolvedWithdrawal = initialUnresolvedGuard,
+                )
+            }
+        } else {
+            base
+        }
+        mutableStateOf(seeded)
+    }
 
     val navigateBack: () -> Unit = {
         when {
+            uiState.showReviewerPanel -> {
+                uiState = uiState.copy(showReviewerPanel = false)
+            }
             uiState.showWithdrawConfirmation -> {
-                // Pre-confirmation dismissal: close dialog without modifying status or sending.
-                uiState = uiState.copy(
-                    showWithdrawConfirmation = false,
-                    preConfirmDismissalCount = uiState.preConfirmDismissalCount + 1,
-                )
+                uiState = uiState.dismissBeforeConfirmation()
             }
             uiState.activeMeetupId != null -> {
-                // Closing detail after submission keeps Submitting/Unknown states active.
                 uiState = uiState.copy(activeMeetupId = null)
             }
             uiState.selectedTab != DayTab.Discover -> {
@@ -80,15 +100,17 @@ fun D02JourneyApp(
         }
     }
 
-    BackHandler(enabled = uiState.showWithdrawConfirmation || uiState.activeMeetupId != null || uiState.selectedTab != DayTab.Discover) {
+    BackHandler(
+        enabled = uiState.showReviewerPanel ||
+            uiState.showWithdrawConfirmation ||
+            uiState.activeMeetupId != null ||
+            uiState.selectedTab != DayTab.Discover,
+    ) {
         navigateBack()
     }
 
     val activeMeetup = uiState.activeMeetup
-    val topBarTitle = when {
-        activeMeetup != null -> "Meetup"
-        else -> uiState.selectedTab.label
-    }
+    val topBarTitle = if (activeMeetup != null) "Meetup" else uiState.selectedTab.label
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -98,13 +120,16 @@ fun D02JourneyApp(
                 title = topBarTitle,
                 showBack = activeMeetup != null,
                 onBackClick = navigateBack,
+                showReviewerAction = !uiState.cleanPreview,
+                onReviewerClick = {
+                    uiState = uiState.copy(showReviewerPanel = true)
+                },
             )
         },
         bottomBar = {
             D02BottomBar(
                 selectedTab = uiState.selectedTab,
                 onTabSelected = { tab ->
-                    // Tab switch preserves any in-flight or unknown withdrawal state on active meetup.
                     uiState = uiState.copy(
                         selectedTab = tab,
                         activeMeetupId = null,
@@ -123,53 +148,14 @@ fun D02JourneyApp(
             if (activeMeetup != null) {
                 MeetupDetailContent(
                     meetup = activeMeetup,
-                    uiState = uiState,
-                    onRequestJoin = {
-                        uiState = uiState.updateMeetupStatus(
-                            meetupId = activeMeetup.id,
-                            newStatus = RequestParticipationState.Pending,
-                        )
+                    onExpressInterest = {
+                        uiState = uiState.expressInterest(activeMeetup.id)
                     },
                     onOpenWithdrawConfirmation = {
-                        uiState = uiState.copy(showWithdrawConfirmation = true)
-                    },
-                    onSimulateConfirmedWithdrawn = {
-                        uiState = uiState.updateMeetupStatus(
-                            meetupId = activeMeetup.id,
-                            newStatus = RequestParticipationState.ConfirmedWithdrawn,
-                        )
-                    },
-                    onSimulateUnknownResult = {
-                        uiState = uiState.updateMeetupStatus(
-                            meetupId = activeMeetup.id,
-                            newStatus = RequestParticipationState.UnknownResult,
-                        )
+                        uiState = uiState.openWithdrawConfirmation(activeMeetup.id)
                     },
                     onCheckLatestStatus = {
-                        uiState = uiState
-                            .updateMeetupStatus(
-                                meetupId = activeMeetup.id,
-                                newStatus = RequestParticipationState.CheckingStatus,
-                            )
-                            .copy(statusCheckCount = uiState.statusCheckCount + 1)
-                    },
-                    onResolveCheckAsWithdrawn = {
-                        uiState = uiState.updateMeetupStatus(
-                            meetupId = activeMeetup.id,
-                            newStatus = RequestParticipationState.ConfirmedWithdrawn,
-                        )
-                    },
-                    onResolveCheckAsPending = {
-                        uiState = uiState.updateMeetupStatus(
-                            meetupId = activeMeetup.id,
-                            newStatus = RequestParticipationState.Pending,
-                        )
-                    },
-                    onResolveCheckAsUnknown = {
-                        uiState = uiState.updateMeetupStatus(
-                            meetupId = activeMeetup.id,
-                            newStatus = RequestParticipationState.UnknownResult,
-                        )
+                        uiState = uiState.checkLatestStatus(activeMeetup.id)
                     },
                 )
             } else {
@@ -186,7 +172,7 @@ fun D02JourneyApp(
                             uiState = uiState.copy(activeMeetupId = meetup.id)
                         },
                     )
-                    DayTab.Profile -> ProfileContent(uiState = uiState)
+                    DayTab.Profile -> ProfileContent()
                 }
             }
         }
@@ -194,23 +180,33 @@ fun D02JourneyApp(
 
     if (uiState.showWithdrawConfirmation && activeMeetup != null) {
         WithdrawConfirmationDialog(
-            meetupTitle = activeMeetup.title,
             onDismissWithoutSending = {
-                uiState = uiState.copy(
-                    showWithdrawConfirmation = false,
-                    preConfirmDismissalCount = uiState.preConfirmDismissalCount + 1,
-                )
+                uiState = uiState.dismissBeforeConfirmation()
             },
             onConfirmWithdrawal = {
-                uiState = uiState
-                    .updateMeetupStatus(
-                        meetupId = activeMeetup.id,
-                        newStatus = RequestParticipationState.SubmittingWithdrawal,
-                    )
-                    .copy(
-                        showWithdrawConfirmation = false,
-                        sentWithdrawalCount = uiState.sentWithdrawalCount + 1,
-                    )
+                uiState = uiState.confirmWithdrawal(activeMeetup.id)
+            },
+        )
+    }
+
+    if (uiState.showReviewerPanel) {
+        ReviewerPanelDialog(
+            uiState = uiState,
+            onClose = { uiState = uiState.copy(showReviewerPanel = false) },
+            onEnterCleanPreview = {
+                uiState = uiState.copy(cleanPreview = true, showReviewerPanel = false)
+            },
+            onSimulateConfirmedWithdrawn = { id ->
+                uiState = uiState.resolveAsConfirmedWithdrawn(id)
+            },
+            onSimulateUnknownResult = { id ->
+                uiState = uiState.resolveAsUnknownResult(id)
+            },
+            onResolveCheckAsStillPending = { id ->
+                uiState = uiState.resolveCheckAsStillPending(id)
+            },
+            onResetFixtures = {
+                uiState = JourneyUiState(cleanPreview = false, showReviewerPanel = true)
             },
         )
     }
@@ -245,7 +241,7 @@ private fun DiscoveryContent(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "All times shown in IST. Synthetic debug data only.",
+            text = "Simulated local preview · All times in IST",
             style = TextStyle(
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Normal,
@@ -276,7 +272,7 @@ private fun MeetupDiscoveryCard(
     meetup: MeetupFixture,
     onClick: () -> Unit,
 ) {
-    val statusText = meetup.status.listStatusLabel()
+    val statusText = meetup.listStatusLabel()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -341,14 +337,16 @@ private fun MeetupDiscoveryCard(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        val (badgeBg, badgeTextColor) = when (meetup.status) {
-            RequestParticipationState.UnknownResult -> SurfaceWarning to WarningAmberText
-            RequestParticipationState.ConfirmedWithdrawn -> SurfaceSubtle to InkSecondary
-            RequestParticipationState.SubmittingWithdrawal,
-            RequestParticipationState.CheckingStatus,
-            -> SurfaceSubtle to NavSelectedBlue
-            RequestParticipationState.Pending -> SurfaceSubtle to InkPrimary
-            RequestParticipationState.NoRequest -> SurfaceSubtle to InkSecondary
+        val (badgeBg, badgeTextColor) = when {
+            meetup.status == RequestParticipationState.UnknownResult ||
+                (meetup.status == RequestParticipationState.Pending && meetup.hasUnresolvedWithdrawal) ->
+                SurfaceWarning to WarningAmberText
+            meetup.status == RequestParticipationState.ConfirmedWithdrawn -> SurfaceSubtle to InkSecondary
+            meetup.status == RequestParticipationState.SubmittingWithdrawal ||
+                meetup.status == RequestParticipationState.CheckingStatus ->
+                SurfaceSubtle to NavSelectedBlue
+            meetup.status == RequestParticipationState.Pending -> SurfaceSubtle to InkPrimary
+            else -> SurfaceSubtle to InkSecondary
         }
 
         Text(
@@ -399,7 +397,7 @@ private fun MyActivityContent(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Withdrawals stay sent in the background even if you leave a screen.",
+            text = "Requests shown here reflect your current simulated session.",
             style = TextStyle(
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Normal,
@@ -439,7 +437,7 @@ private fun MyActivityContent(
 }
 
 @Composable
-private fun ProfileContent(uiState: JourneyUiState) {
+private fun ProfileContent() {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -449,7 +447,7 @@ private fun ProfileContent(uiState: JourneyUiState) {
         Spacer(modifier = Modifier.height(20.dp))
 
         Text(
-            text = "Profile preview",
+            text = "Profile",
             modifier = Modifier.semantics { heading() },
             style = TextStyle(
                 fontFamily = FontFamily.SansSerif,
@@ -463,7 +461,7 @@ private fun ProfileContent(uiState: JourneyUiState) {
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(
-            text = "Public profile (synthetic debug fixture)",
+            text = "Name and age",
             style = TextStyle(
                 fontFamily = FontFamily.SansSerif,
                 fontWeight = FontWeight.Normal,
@@ -479,46 +477,12 @@ private fun ProfileContent(uiState: JourneyUiState) {
             text = "Aarav Mehta, 28",
             style = TextStyle(
                 fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 18.sp,
-                lineHeight = 24.sp,
+                fontWeight = FontWeight.Normal,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
                 color = InkPrimary,
             ),
         )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(SurfaceSubtle)
-                .padding(14.dp),
-        ) {
-            Text(
-                text = "Debug journey counters (in-memory only)",
-                style = TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    color = InkPrimary,
-                ),
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Sent withdrawals: ${uiState.sentWithdrawalCount}\n" +
-                    "Cancelled before sending: ${uiState.preConfirmDismissalCount}\n" +
-                    "Status checks performed: ${uiState.statusCheckCount}",
-                style = TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    color = InkSecondary,
-                ),
-            )
-        }
 
         Spacer(modifier = Modifier.height(24.dp))
     }
@@ -527,15 +491,9 @@ private fun ProfileContent(uiState: JourneyUiState) {
 @Composable
 private fun MeetupDetailContent(
     meetup: MeetupFixture,
-    uiState: JourneyUiState,
-    onRequestJoin: () -> Unit,
+    onExpressInterest: () -> Unit,
     onOpenWithdrawConfirmation: () -> Unit,
-    onSimulateConfirmedWithdrawn: () -> Unit,
-    onSimulateUnknownResult: () -> Unit,
     onCheckLatestStatus: () -> Unit,
-    onResolveCheckAsWithdrawn: () -> Unit,
-    onResolveCheckAsPending: () -> Unit,
-    onResolveCheckAsUnknown: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -547,13 +505,15 @@ private fun MeetupDetailContent(
         ) {
             MeetupHeaderDetails(meetup = meetup)
 
-            when (meetup.status) {
-                RequestParticipationState.NoRequest -> {
+            when {
+                meetup.status == RequestParticipationState.NoRequest -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics(mergeDescendants = true) {},
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            },
                     ) {
                         OpenCircleIcon(
                             color = InkPrimary,
@@ -575,7 +535,7 @@ private fun MeetupDetailContent(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "You have not requested to join this meetup. Requests require organizer approval before any place is reserved.",
+                        text = "Requests require organizer approval. No place is reserved.",
                         modifier = Modifier.fillMaxWidth(),
                         style = TextStyle(
                             fontFamily = FontFamily.SansSerif,
@@ -587,12 +547,14 @@ private fun MeetupDetailContent(
                     )
                 }
 
-                RequestParticipationState.Pending -> {
+                meetup.status == RequestParticipationState.Pending && !meetup.hasUnresolvedWithdrawal -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics(mergeDescendants = true) {},
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            },
                     ) {
                         ClockIcon(
                             color = InkPrimary,
@@ -626,12 +588,55 @@ private fun MeetupDetailContent(
                     )
                 }
 
-                RequestParticipationState.SubmittingWithdrawal -> {
+                meetup.status == RequestParticipationState.Pending && meetup.hasUnresolvedWithdrawal -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics(mergeDescendants = true) {},
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                    ) {
+                        AlertCircleIcon(
+                            color = WarningAmberText,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "Pending (withdrawal unresolved)",
+                            style = TextStyle(
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp,
+                                lineHeight = 22.sp,
+                                color = WarningAmberText,
+                            ),
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = "Latest status still reads pending. Your earlier simulated withdrawal may still complete, so another withdrawal is disabled.",
+                        modifier = Modifier.fillMaxWidth(),
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 16.sp,
+                            lineHeight = 22.sp,
+                            color = InkPrimary,
+                        ),
+                    )
+                }
+
+                meetup.status == RequestParticipationState.SubmittingWithdrawal -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            },
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
@@ -654,7 +659,7 @@ private fun MeetupDetailContent(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "Your withdrawal request has been sent (sent count: ${uiState.sentWithdrawalCount}). Closing or navigating away from this screen will not cancel an already-sent operation.",
+                        text = "Leaving this screen does not cancel this simulated withdrawal.",
                         modifier = Modifier.fillMaxWidth(),
                         style = TextStyle(
                             fontFamily = FontFamily.SansSerif,
@@ -664,30 +669,16 @@ private fun MeetupDetailContent(
                             color = InkPrimary,
                         ),
                     )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    PolicyDisclosureBox(
-                        text = "Unresolved dismissal policy (B04/D-019): leaving this screen preserves the in-flight withdrawal rather than rolling back or sending a duplicate request.",
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    DebugSimulatorSection(
-                        title = "Debug: resolve submitting state",
-                        primaryLabel = "Simulate confirmed withdrawn",
-                        onPrimaryClick = onSimulateConfirmedWithdrawn,
-                        secondaryLabel = "Simulate unknown result",
-                        onSecondaryClick = onSimulateUnknownResult,
-                    )
                 }
 
-                RequestParticipationState.ConfirmedWithdrawn -> {
+                meetup.status == RequestParticipationState.ConfirmedWithdrawn -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics(mergeDescendants = true) {},
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            },
                     ) {
                         CheckCircleIcon(
                             color = InkPrimary,
@@ -709,7 +700,7 @@ private fun MeetupDetailContent(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "Your request has been withdrawn. You cannot resubmit a request for this meetup.",
+                        text = "You cannot submit another request for this meetup, even if places become available.",
                         modifier = Modifier.fillMaxWidth(),
                         style = TextStyle(
                             fontFamily = FontFamily.SansSerif,
@@ -721,12 +712,14 @@ private fun MeetupDetailContent(
                     )
                 }
 
-                RequestParticipationState.UnknownResult -> {
+                meetup.status == RequestParticipationState.UnknownResult -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics(mergeDescendants = true) {},
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            },
                     ) {
                         AlertCircleIcon(
                             color = WarningAmberText,
@@ -734,7 +727,7 @@ private fun MeetupDetailContent(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Withdrawal status unknown",
+                            text = "Status unknown",
                             style = TextStyle(
                                 fontFamily = FontFamily.SansSerif,
                                 fontWeight = FontWeight.SemiBold,
@@ -748,7 +741,7 @@ private fun MeetupDetailContent(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "Your withdrawal was sent, so we cannot confirm yet whether it succeeded. Leaving this screen does not cancel an already-sent withdrawal.",
+                        text = "We could not confirm the result. Check the latest status.",
                         modifier = Modifier.fillMaxWidth(),
                         style = TextStyle(
                             fontFamily = FontFamily.SansSerif,
@@ -758,20 +751,16 @@ private fun MeetupDetailContent(
                             color = InkPrimary,
                         ),
                     )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    PolicyDisclosureBox(
-                        text = "Unresolved dismissal policy (B04/D-019): check latest status before taking further action. Blind withdrawal retries are disabled.",
-                    )
                 }
 
-                RequestParticipationState.CheckingStatus -> {
+                meetup.status == RequestParticipationState.CheckingStatus -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics(mergeDescendants = true) {},
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                            },
                     ) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
@@ -794,7 +783,7 @@ private fun MeetupDetailContent(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "Refreshing request status without resending withdrawal (sent count unchanged: ${uiState.sentWithdrawalCount}; status checks: ${uiState.statusCheckCount}).",
+                        text = "Checking simulated request state without repeating withdrawal.",
                         modifier = Modifier.fillMaxWidth(),
                         style = TextStyle(
                             fontFamily = FontFamily.SansSerif,
@@ -804,28 +793,16 @@ private fun MeetupDetailContent(
                             color = InkPrimary,
                         ),
                     )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    DebugSimulatorSection(
-                        title = "Debug: resolve status check",
-                        primaryLabel = "Resolve: Confirmed withdrawn",
-                        onPrimaryClick = onResolveCheckAsWithdrawn,
-                        secondaryLabel = "Resolve: Still pending",
-                        onSecondaryClick = onResolveCheckAsPending,
-                        tertiaryLabel = "Resolve: Still unknown",
-                        onTertiaryClick = onResolveCheckAsUnknown,
-                    )
                 }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
         }
 
-        when (meetup.status) {
-            RequestParticipationState.NoRequest -> {
+        when {
+            meetup.status == RequestParticipationState.NoRequest -> {
                 Button(
-                    onClick = onRequestJoin,
+                    onClick = onExpressInterest,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 16.dp)
@@ -838,7 +815,7 @@ private fun MeetupDetailContent(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Text(
-                        text = "Request to join",
+                        text = "Express interest",
                         style = TextStyle(
                             fontFamily = FontFamily.SansSerif,
                             fontWeight = FontWeight.SemiBold,
@@ -851,7 +828,7 @@ private fun MeetupDetailContent(
                 }
             }
 
-            RequestParticipationState.Pending -> {
+            meetup.status == RequestParticipationState.Pending && !meetup.hasUnresolvedWithdrawal -> {
                 OutlinedButton(
                     onClick = onOpenWithdrawConfirmation,
                     modifier = Modifier
@@ -880,7 +857,8 @@ private fun MeetupDetailContent(
                 }
             }
 
-            RequestParticipationState.UnknownResult -> {
+            meetup.status == RequestParticipationState.UnknownResult ||
+                (meetup.status == RequestParticipationState.Pending && meetup.hasUnresolvedWithdrawal) -> {
                 Button(
                     onClick = onCheckLatestStatus,
                     modifier = Modifier
@@ -907,123 +885,254 @@ private fun MeetupDetailContent(
                     )
                 }
             }
-
-            RequestParticipationState.SubmittingWithdrawal,
-            RequestParticipationState.ConfirmedWithdrawn,
-            RequestParticipationState.CheckingStatus,
-            -> Unit
         }
     }
 }
 
 @Composable
-private fun PolicyDisclosureBox(text: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(SurfaceSubtle)
-            .padding(12.dp),
-    ) {
-        Text(
-            text = text,
-            style = TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Normal,
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                color = InkSecondary,
-            ),
-        )
-    }
-}
-
-@Composable
-private fun DebugSimulatorSection(
-    title: String,
-    primaryLabel: String,
-    onPrimaryClick: () -> Unit,
-    secondaryLabel: String,
-    onSecondaryClick: () -> Unit,
-    tertiaryLabel: String? = null,
-    onTertiaryClick: (() -> Unit)? = null,
+private fun ReviewerPanelDialog(
+    uiState: JourneyUiState,
+    onClose: () -> Unit,
+    onEnterCleanPreview: () -> Unit,
+    onSimulateConfirmedWithdrawn: (String) -> Unit,
+    onSimulateUnknownResult: (String) -> Unit,
+    onResolveCheckAsStillPending: (String) -> Unit,
+    onResetFixtures: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, BorderSubtle, RoundedCornerShape(8.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = title,
-            style = TextStyle(
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                color = InkSecondary,
-            ),
-        )
-        HorizontalDivider(thickness = 1.dp, color = SubtleDivider)
-        OutlinedButton(
-            onClick = onPrimaryClick,
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp),
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, BorderSubtle),
+    val active = uiState.activeMeetup
+    Dialog(onDismissRequest = onClose) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = SurfaceWhite,
+            tonalElevation = 0.dp,
+            shadowElevation = 6.dp,
         ) {
-            Text(
-                text = primaryLabel,
-                style = TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    color = InkPrimary,
-                ),
-            )
-        }
-        OutlinedButton(
-            onClick = onSecondaryClick,
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp),
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, BorderSubtle),
-        ) {
-            Text(
-                text = secondaryLabel,
-                style = TextStyle(
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    lineHeight = 20.sp,
-                    color = InkPrimary,
-                ),
-            )
-        }
-        if (tertiaryLabel != null && onTertiaryClick != null) {
-            OutlinedButton(
-                onClick = onTertiaryClick,
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp),
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, BorderSubtle),
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = tertiaryLabel,
+                    text = "Reviewer simulation controls",
+                    modifier = Modifier.semantics { heading() },
                     style = TextStyle(
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
+                        fontSize = 18.sp,
+                        lineHeight = 24.sp,
                         color = InkPrimary,
                     ),
                 )
+
+                Text(
+                    text = "Simulated in-memory fixtures only. No network, auth, persistence, or background workers; recreation or process loss resets state. Terminal withdrawn state is retained only during the active session.",
+                    style = TextStyle(
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = InkSecondary,
+                    ),
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(SurfaceSubtle)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Session counters (reviewer-only)",
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = InkPrimary,
+                        ),
+                    )
+                    Text(
+                        text = "Sent withdrawals: ${uiState.sentWithdrawalCount}\n" +
+                            "Pre-confirm dismissals: ${uiState.preConfirmDismissalCount}\n" +
+                            "Status checks: ${uiState.statusCheckCount}" +
+                            if (active != null) "\nUnresolved guard (${active.title}): ${active.hasUnresolvedWithdrawal}" else "",
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = InkSecondary,
+                        ),
+                    )
+                }
+
+                if (active != null && (
+                        active.status == RequestParticipationState.SubmittingWithdrawal ||
+                            active.status == RequestParticipationState.CheckingStatus
+                        )
+                ) {
+                    HorizontalDivider(thickness = 1.dp, color = SubtleDivider)
+                    Text(
+                        text = "Transition ${active.title}",
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            color = InkPrimary,
+                        ),
+                    )
+                    OutlinedButton(
+                        onClick = { onSimulateConfirmedWithdrawn(active.id) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, BorderSubtle),
+                    ) {
+                        Text(
+                            text = "Resolve: Confirmed withdrawn",
+                            style = TextStyle(
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                color = InkPrimary,
+                            ),
+                        )
+                    }
+                    if (active.status == RequestParticipationState.CheckingStatus) {
+                        OutlinedButton(
+                            onClick = { onResolveCheckAsStillPending(active.id) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, BorderSubtle),
+                        ) {
+                            Text(
+                                text = "Resolve: Still pending (keep guard)",
+                                style = TextStyle(
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                    color = InkPrimary,
+                                ),
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { onSimulateUnknownResult(active.id) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, BorderSubtle),
+                    ) {
+                        Text(
+                            text = "Resolve: Unknown result",
+                            style = TextStyle(
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                color = InkPrimary,
+                            ),
+                        )
+                    }
+                } else {
+                    Text(
+                        text = if (active == null) {
+                            "Open a meetup to adjust submitting or status-check outcomes."
+                        } else {
+                            "Active state is ${active.listStatusLabel()}. Enter Submitting or Checking status to simulate server outcomes."
+                        },
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = InkSecondary,
+                        ),
+                    )
+                }
+
+                HorizontalDivider(thickness = 1.dp, color = SubtleDivider)
+
+                Text(
+                    text = "Unresolved visual spec & policy notes: accepted master palette (#13171C, #1B4EB4, #B3261E) differs from MainActivity Material defaults and stays unchanged here. Post-submit dismissal behavior (B04/D-019) remains unresolved.",
+                    style = TextStyle(
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = InkSecondary,
+                    ),
+                )
+
+                OutlinedButton(
+                    onClick = onEnterCleanPreview,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, NavSelectedBlue),
+                ) {
+                    Text(
+                        text = "Enter clean preview mode",
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            color = NavSelectedBlue,
+                        ),
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onResetFixtures,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, BorderSubtle),
+                ) {
+                    Text(
+                        text = "Reset simulated fixtures",
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            color = InkPrimary,
+                        ),
+                    )
+                }
+
+                TextButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(
+                        text = "Close reviewer panel",
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            color = InkPrimary,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -1031,7 +1140,6 @@ private fun DebugSimulatorSection(
 
 @Composable
 private fun WithdrawConfirmationDialog(
-    meetupTitle: String,
     onDismissWithoutSending: () -> Unit,
     onConfirmWithdrawal: () -> Unit,
 ) {
@@ -1050,7 +1158,7 @@ private fun WithdrawConfirmationDialog(
                     .padding(24.dp),
             ) {
                 Text(
-                    text = "Withdraw request?",
+                    text = "Withdraw your request?",
                     modifier = Modifier.semantics { heading() },
                     style = TextStyle(
                         fontFamily = FontFamily.SansSerif,
@@ -1062,24 +1170,13 @@ private fun WithdrawConfirmationDialog(
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = "If you withdraw your request for $meetupTitle, you cannot resubmit a request for this meetup.",
+                    text = "You cannot submit another request for this meetup, even if places become available.",
                     style = TextStyle(
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.Normal,
                         fontSize = 15.sp,
                         lineHeight = 22.sp,
                         color = InkPrimary,
-                    ),
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "This action is permanent for this plan's lifetime. Cancelling or pressing Back leaves your pending request unchanged and sends nothing.",
-                    style = TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        color = InkSecondary,
                     ),
                 )
                 Spacer(modifier = Modifier.height(20.dp))
@@ -1097,7 +1194,7 @@ private fun WithdrawConfirmationDialog(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Text(
-                        text = "Confirm withdrawal",
+                        text = "Withdraw request",
                         style = TextStyle(
                             fontFamily = FontFamily.SansSerif,
                             fontWeight = FontWeight.SemiBold,

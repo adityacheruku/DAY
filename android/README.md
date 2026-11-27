@@ -2,7 +2,7 @@
 
 This project contains one Android app module. Its debug launcher opens the static Day startup surface. The scaffold uses `com.day.scaffold` as its provisional namespace and application ID.
 
-Install Eclipse Temurin **17.0.21.1+2** and set `JAVA_HOME` to that JDK. In Android Studio, choose the same JDK as the Gradle JDK. Install the Android SDK command-line tools, then set `ANDROID_HOME` to that SDK location. From the SDK's command-line tools directory, use `sdkmanager` to install `platforms;android-36`, `build-tools;35.0.0`, and `platform-tools`. Accept the applicable SDK licenses. Android Studio can also supply the SDK path through the ignored `local.properties` file.
+Install Eclipse Temurin **17.0.21.1+2** (matching JVM target 17) and set `JAVA_HOME` to that JDK. In Android Studio, choose the same JDK as the Gradle JDK. Install the Android SDK command-line tools, then set `ANDROID_HOME` to that SDK location. From the SDK's command-line tools directory, use `sdkmanager` to install `platforms;android-36`, `build-tools;35.0.0`, and `platform-tools`. Accept the applicable SDK licenses. Android Studio can also supply the SDK path through the ignored `local.properties` file.
 
 From `android/`, run the checked-in Gradle wrapper:
 
@@ -23,3 +23,28 @@ adb shell monkey -p com.day.scaffold -c android.intent.category.LAUNCHER 1
 Confirm that the app launches and renders the Day label. Debug assembly uses the Android tooling's local debug signing. The build requires no production credentials.
 
 The wrapper pins Gradle 8.13 and its distribution SHA-256. The committed wrapper JAR matches Gradle's published SHA-256 `81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f`. See the [published checksum](https://services.gradle.org/distributions/gradle-8.13-wrapper.jar.sha256) and [Day's approved toolchain baseline](../docs/development/toolchain-baseline.md).
+
+## Debug-only D02 withdrawal journey
+
+The `debug` source set includes synthetic debug-only entrypoints (excluded from release builds; release `MainActivity` and launcher declarations remain unchanged):
+
+- `com.day.scaffold/.debug.DebugD02PendingActivity`: isolated visually accepted `D02-pending` master screen.
+- `com.day.scaffold/.debug.DebugD02JourneyActivity`: complete interactive synthetic journey (Discovery, no-request `Express interest`, pending request, withdrawal confirmation dialog, simulated submission, `Confirmed withdrawn`, and `Status unknown` with `Check latest status`).
+
+Launch options (controlled simulation in memory only; no backend, authentication, persistence, or background workers; Activity recreation or process loss resets fixture state):
+
+```sh
+# Reviewer mode (top-bar "Reviewer" button opens simulation controls, session counters, and policy/palette notes)
+adb shell am start -n com.day.scaffold/.debug.DebugD02JourneyActivity
+
+# Clean-preview mode (hides reviewer button for spotless product screenshots)
+adb shell am start -n com.day.scaffold/.debug.DebugD02JourneyActivity --ez clean_preview true
+```
+
+Run the portable emulator verification harness from `android/` (pass `--serial <emulator-id>`, `--adb`, `--aapt`, or `--output-dir` as needed; relies on `ANDROID_HOME` / `PATH` by default and restores font scale and accessibility settings on exit):
+
+```sh
+python tests/run_d02_journey.py
+```
+
+Visual palette note: the debug `D02-pending` master uses explicit light tokens (`#FFFFFF`, `#13171C`, `#49454F`, `#B3261E`, `#1B4EB4`, `#E6E6E6`), whereas `MainActivity` uses Material 3 default `lightColorScheme`/`darkColorScheme`. This discrepancy remains an unresolved visual specification choice outside the debug journey scope. See [review-evidence/d02-journey/README.md](review-evidence/d02-journey/README.md) for current provenance and screenshots.
