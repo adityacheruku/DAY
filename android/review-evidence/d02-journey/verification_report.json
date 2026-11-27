@@ -1,9 +1,15 @@
 {
   "serial": "emulator-5554",
+  "git_head_at_execution": "10e5abf61a908a067fe7957100e3c995b9b41b7d",
+  "harness_script_sha256": "e0dacac2f7b834aa31c5c4fb841c0b26d10b7dbcfb50b28fdcf5ec920be905ce",
+  "self_tests": {
+    "tab_assertion_positive_discover": "passed",
+    "tab_assertion_negative_discover_vs_my_activity": "passed (AssertionError raised as expected)"
+  },
   "apk": {
     "apk_path": "android/app/build/outputs/apk/debug/app-debug.apk",
-    "apk_sha256": "f7a2abd9b7a830c778792fc2ea3024ba1cae56649e8992d755d752ce2732334a",
-    "apk_bytes": 11608931,
+    "apk_sha256": "f44926b10bfb15bf914e490dda7e980d425a85b8a69e388b33db7fc089968c53",
+    "apk_bytes": 11608970,
     "launchers": [
       "launchable-activity: name='com.day.scaffold.MainActivity'  label='' icon=''"
     ],
@@ -12,6 +18,7 @@
       "uses-permission"
     ]
   },
+  "installed_apk_provenance": "verified_fresh_install_of_recorded_apk",
   "device": {
     "serial": "emulator-5554",
     "api_level": "33",
@@ -19,49 +26,59 @@
     "density_dpi": 420,
     "size": "1080x2400"
   },
-  "talkback": {
-    "service_bound_and_active": true,
-    "reading_order_verified": true,
-    "dialog_window_containment_verified": true,
-    "dialog_back_focus_return_verified": true,
-    "live_region_mode_set_in_source": "Polite (status rows in D02JourneyScreens.kt)",
-    "unverified_in_headless_emulator": "TalkBack synthesized audio speech & earcon output not captured/audited."
-  },
-  "a11y_geometry": {
-    "01_clean_discovery": {
-      "clickable_count": 5,
-      "min_target_px": 126,
-      "small_targets": [],
-      "unlabeled": [],
-      "offscreen": []
+  "accessibility": {
+    "verified": {
+      "talkback_service_bound_and_active": true,
+      "uiautomator_hierarchy_order": true,
+      "modal_hierarchy_excludes_background": true,
+      "keyboard_tab_navigation_and_back_dismissal_returned_to_app_window": true,
+      "geometry_and_label_audits": {
+        "01_clean_discovery": {
+          "clickable_count": 5,
+          "min_target_px": 126,
+          "small_targets": [],
+          "unlabeled": [],
+          "offscreen": []
+        },
+        "03_clean_no_request": {
+          "clickable_count": 4,
+          "min_target_px": 126,
+          "small_targets": [],
+          "unlabeled": [],
+          "offscreen": []
+        },
+        "04_clean_pending_master": {
+          "clickable_count": 4,
+          "min_target_px": 126,
+          "small_targets": [],
+          "unlabeled": [],
+          "offscreen": []
+        },
+        "08_clean_confirm_dialog_200pct": {
+          "clickable_count": 2,
+          "min_target_px": 126,
+          "small_targets": [],
+          "unlabeled": [],
+          "offscreen": []
+        },
+        "09_clean_unknown_200pct": {
+          "clickable_count": 4,
+          "min_target_px": 126,
+          "small_targets": [],
+          "unlabeled": [],
+          "offscreen": []
+        }
+      }
     },
-    "03_clean_no_request": {
-      "clickable_count": 4,
-      "min_target_px": 126,
-      "small_targets": [],
-      "unlabeled": [],
-      "offscreen": []
+    "source_declared_only": {
+      "live_region": "LiveRegionMode.Polite declared in D02JourneyScreens.kt status rows",
+      "headings": "semantics { heading() } declared on screen/dialog titles"
     },
-    "04_clean_pending_master": {
-      "clickable_count": 4,
-      "min_target_px": 126,
-      "small_targets": [],
-      "unlabeled": [],
-      "offscreen": []
-    },
-    "08_clean_confirm_dialog_200pct": {
-      "clickable_count": 2,
-      "min_target_px": 126,
-      "small_targets": [],
-      "unlabeled": [],
-      "offscreen": []
-    },
-    "09_clean_unknown_200pct": {
-      "clickable_count": 4,
-      "min_target_px": 126,
-      "small_targets": [],
-      "unlabeled": [],
-      "offscreen": []
+    "unverified": {
+      "talkback_swipe_reading_order": "unverified (not traversed via TalkBack swipe gestures; UIAutomator hierarchy order checked instead)",
+      "talkback_traversal_containment": "unverified (not tested via TalkBack touch/swipe exploration inside modal; UIAutomator hierarchy exclusion checked instead)",
+      "talkback_focus_return_to_initiating_control": "unverified (accessibility focus returning to 'Withdraw request' control after Back was not asserted)",
+      "talkback_speech_earcons_and_live_announcements": "unverified (synthesized audio speech, earcons, and runtime live-region announcements were not captured)"
     }
   }
 }
