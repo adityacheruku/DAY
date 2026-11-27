@@ -4,15 +4,19 @@ Manager is the sole editor. Decision authority is in the [register](../governanc
 
 States: `draft → ready → in_progress → in_review → integrated → done`; findings can move `in_review → changes_requested → in_progress`; any non-done task can be `blocked` with a reason/resumption condition. `done` requires checks, required reviews, correction closure, integration, and persisted state. Review recommendation does not authorize a phase.
 
-## Active milestone — B01 Domain Core
+## Integration checkpoint — AP-023
+
+B02/B03 research proposals, debug-only prototype PR #16 and learning-standard PR #17 are integrated; see [the final checkpoint](../../TASK_SPEC.md#final-bounded-integration-checkpoint--27-november-2026-ap-023). No further implementation is authorized. Earlier task rows remain historical; policy decisions and disclosed accessibility/palette limits remain open.
+
+## B01 Domain Core and proposal status
 
 AP-017 adopts milestone workflow and authorizes consolidated preparation only. [One plan and reviewed task contracts](milestones/b01-domain-core.md); [one completion report](reviews/b01-domain-core.md). S2 is separately authorized under AP-018/AP-019; S3/S4/I1 await human batch approval. Historical rows below record earlier accepted work, not separate future approval/report requirements.
 
 | Milestone | State | Next action |
 | --- | --- | --- |
 | B01 Domain Core (S1/S2/S3/S4/I1) | done (accepted and merged) | Merged at `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2`; acceptance checkpoint `08a756100fca97fe5ac38ee0404460b3c04cdd0b` carried into [TASK_SPEC](../../TASK_SPEC.md). |
-| B02 Eligibility and Public-Age Proposal | in_review, awaiting Codex Cloud re-review and human decisions | [b02-eligibility-public-age-proposal.md](../product/decisions/b02-eligibility-public-age-proposal.md) updated for `AP-021` (India region only) and `B02-N1`–`B02-N6`; recommends deferring method selection pending bounded research; `D-020`/`D-021` remain Blocked. |
-| B03 Auth, Phone Verification & Recovery Proposal | in_review, awaiting Codex Cloud re-review and human decisions | [b03-auth-phone-linking-proposal.md](../product/decisions/b03-auth-phone-linking-proposal.md) revised for `B03-R1`–`B03-R8` and `B03-C1`–`B03-C5` under `AP-022`; models eligibility as unresolved dependency; leaves heuristic reassignment unresolved; `D-022` Blocked, `D-023` Deferred. |
+| B02 Eligibility and Public-Age Proposal | integrated proposal; policy decisions blocked | [b02-eligibility-public-age-proposal.md](../product/decisions/b02-eligibility-public-age-proposal.md) updated for `AP-021` (India region only) and `B02-N1`–`B02-N6`; recommends deferring method selection pending bounded research; `D-020`/`D-021` remain Blocked. |
+| B03 Auth, Phone Verification & Recovery Proposal | integrated proposal; policy decisions blocked | [b03-auth-phone-linking-proposal.md](../product/decisions/b03-auth-phone-linking-proposal.md) revised for `B03-R1`–`B03-R8` and `B03-C1`–`B03-C5` under `AP-022`; models eligibility as unresolved dependency; leaves heuristic reassignment unresolved; `D-022` Blocked, `D-023` Deferred. |
 
 ## Phase 2A — authorized documentation only
 

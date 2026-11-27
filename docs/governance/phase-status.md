@@ -1,8 +1,10 @@
 # Current phase status
 
-**AP-020: B02 eligibility (18+) and public-age proposal prepared for Codex Cloud independent review and human decisions. B01 pure-domain work (S1–S4/I1) is accepted and merged on `main` (`91450e6`; checkpoint `08a7561`).**
+**AP-023 bounded integration complete:** B02 and B03 research proposals, the debug-only PR #16 prototype and PR #17 learning standard are integrated. See the single [final checkpoint](../../TASK_SPEC.md#final-bounded-integration-checkpoint--27-november-2026-ap-023) for merge SHAs, verification, recovery and limits. B01 acceptance checkpoint `08a756100fca97fe5ac38ee0404460b3c04cdd0b` is preserved.
 
-[TASK_SPEC](../../TASK_SPEC.md) is the active execution/recovery contract; it carries the B01-S4/I1 acceptance checkpoint (`08a756100fca97fe5ac38ee0404460b3c04cdd0b` on `checkpoint/b01-s4-i1-accepted`) and active B02 proposal scope (`AP-020`).
+D-020/D-021/D-022 remain **Blocked** and D-023 **Deferred**. Research integration grants no policy, provider, collection, restrictions, spending or implementation authority. Prototype acceptance is debug-only, with disclosed accessibility/simulation limits and unresolved palette; it is not release readiness. No further implementation, hosted CI or deployment is authorized.
+
+## Historical preparation state (superseded by AP-023 for integration status)
 
 ## Active work
 

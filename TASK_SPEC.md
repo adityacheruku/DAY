@@ -143,3 +143,20 @@ Allowed correction scope:
 Verification & recovery state:
 - Source/harness commit `10e5abf61a908a067fe7957100e3c995b9b41b7d` built `app-debug.apk` SHA-256 `f44926b10bfb15bf914e490dda7e980d425a85b8a69e388b33db7fc089968c53` (`11,608,970` bytes); `:app:assembleDebug :app:lintDebug :app:testDebugUnitTest` passed (`0` lint errors, `4` warnings: `GradleDependency`, `ModifierParameter`, `DataExtractionRules`, `MissingApplicationIcon`; `NO-SOURCE` unit tests); `python tests/run_d02_journey.py` freshly installed and passed on `emulator-5554` (`Pixel_6a`, Android 13 / API 33, `420 dpi`, `1080x2400`) with font/accessibility settings restored cleanly.
 - Pending Codex Cloud bounded closure verification of revised draft PR #16 head; PR remains draft/unmerged.
+
+
+## Final bounded integration checkpoint — 27 November 2026 (AP-023)
+
+This checkpoint supersedes earlier pending-review/merge recovery statements for this integration batch; earlier evidence and dated snapshots remain historical. Human authorization covers recovery of the already-reviewed B03 proposal, surgical reconciliation and acceptance of the debug-only PR #16 prototype, and review/merge of the PR #17 learning standard. No further implementation is authorized.
+
+| Order | Integrated work | Remote merge SHA |
+| --- | --- | --- |
+| 1 | B03 recovery PR #18, preserving PR #15 merge/history; decision-table wording aligned with Section 6.2 without selecting thresholds/retention | `5d0185d0af9ba333cb8c5fa0381ee666f355c2bc` |
+| 2 | PR #16; reviewed prototype `2124dae0e810b46f96088fe882532b0ae23bbd95`, reconciled head `b37a295446ba017ab41a2c51fd40b60910df2103` | `43eb02fe4d798f58d62442412d6c452b862c2028` |
+| 3 | PR #17; two authored files unchanged from `f37d3c1d73cde48cc9b1c49cbaba6abdf3dafe49`, reconciled head `1028123a685b2ee512978d82b0da341be2f6f32a` | `e9552e616d31632ad1f4f39dbfc01461f3f95f43` |
+
+Execution and verification: one writer in isolated worktrees; distinct read-only reviewer found no actionable findings in the actual integration diffs. B03 recovery preserves `d59228e42f3de4336246fdcd2b1ddb505dbbdb06` and reviewed `b4086f86fe5743fb02ede21dbd665aee36ba439e` ancestry. PR #16's only conflict was TASK_SPEC: retained the current B01/B02/B03 records and appended its exact reviewed debug-prototype section. No executable, harness, evidence, dependency or build-configuration bytes changed from reviewed `2124dae...`; its harness `--self-test-only` passed again. PR #17 integrated cleanly; its PR #16 snapshot remains a dated historical record, not present merge status. Original checkpoint checkout/branch remains clean at `08a756100fca97fe5ac38ee0404460b3c04cdd0b`.
+
+Checks: exact head/base/main, clean mergeability and absence of blocking checks/findings rechecked before each merge; whitespace, scoped paths, relative links, source equality and frozen OpenAPI SHA-256 `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b` verified. Earlier pinned-toolchain builds are historical evidence, not newly executed integration builds. Documentation-only reconciliation did not require new application builds/tests. Hosted workflows remain manual and gated; none dispatched and no CI settings changed. Remote CI-variable inspection was inaccessible (HTTP 403), so its value is not independently claimed.
+
+Remaining limits: in-memory prototype resets on recreation/process loss; no durable/server guarantees. TalkBack accessibility-focus traversal, focus return, speech/earcons and announcements remain unverified; accepted-master versus earlier approved-token palette remains unresolved. Prototype acceptance is not release readiness. B02/B03 integration approves no method, provider, collection, restriction, retention, spending or implementation: D-020/D-021/D-022 remain Blocked and D-023 Deferred. Preserve all branches/history; no force-push, deployment or production action. Recovery baseline before this documentation checkpoint is remote main `e9552e616d31632ad1f4f39dbfc01461f3f95f43`; final checkpoint merge and remote-main SHA are reported in the completion handoff.
