@@ -71,3 +71,25 @@ Verification evidence (isolated `uv 0.13.9` and `CPython 3.12.16` in `backend/`)
 - Frozen OpenAPI git blob SHA-256 verified unchanged: `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`.
 
 Recovery state: Batch implemented, verified, committed in reviewable S4/I1/governance commits, and submitted as one unmerged PR for Codex Cloud independent inspection and testing before human acceptance.
+
+## Debug-only D02 withdrawal journey & PR #16 corrections (`PR16-R1`–`PR16-R5`)
+
+Authority & refs:
+- User authorized continuing the debug-only D02 withdrawal journey from accepted `D02-pending` master `aac6b9cba35f69b6b1d65df8a8856e9e11066538` and addressing Codex Cloud findings `PR16-R1` through `PR16-R5` on draft [PR #16](https://github.com/adityacheruku/DAY/pull/16).
+- Base (`main`): `91450e631b5dc8f7f3c89f20294bdc84e58dc5e2`; prior reviewed head: `c512c221271e9dfe189a63c6d5bd49618d77c311`; revised code/harness commit: `1522f3f4383a9c83262db1f6f2e9592e85a3e391` (followed by separate evidence/closure commit).
+
+Allowed correction scope:
+- Debug Android source set only (`android/app/src/debug/**`), `android/tests/run_d02_journey.py`, `android/README.md`, `android/review-evidence/d02-journey/**`, and `TASK_SPEC.md`.
+- Release Android sources (`android/app/src/main/**`), dependencies/Gradle pins, backend, real auth/persistence/networking, and frozen `docs/api/openapi.yaml` (`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`) remain unchanged.
+
+| Finding | Correction & Evidence | Remaining Limitation / Unresolved Choice |
+| --- | --- | --- |
+| `PR16-R1` | Added per-meetup `hasUnresolvedWithdrawal` guard and idempotent `confirmWithdrawal` / `resolveCheckAsStillPending` reducers in `D02JourneyModels.kt`; `Confirm -> Unknown -> Check -> Still pending` keeps guard active and exposes only `"Check latest status"`. Verified repeated checks and Back navigation keep `sentWithdrawalCount == 1`. | Conclusive pre-withdrawal rejection is not modelled automatically without a real backend transport contract. |
+| `PR16-R2` | Removed claims of durable background processing/server dispatch; moved simulation/policy disclosures into `ReviewerPanelDialog`, `android/README.md`, and `android/review-evidence/d02-journey/README.md`; verified process recreation resets in-memory fixtures. | Terminality and sent-operation continuity exist only within the retained in-memory fixture session. |
+| `PR16-R3` | Restored approved copy (`"Express interest"`, `"Awaiting organizer approval. No place is reserved."`, `"Withdraw your request?"`, `"You cannot submit another request for this meetup, even if places become available."`, `"Keep request"`, `"Withdraw request"`, `"We could not confirm the result. Check the latest status."`). | Final production product copy remains governed by `B01`/`B04` review. |
+| `PR16-R4` | Separated `clean_preview` mode (`--ez clean_preview true` and Reviewer Panel toggle) from `ReviewerPanelDialog`; kept `Profile` limited to `"Aarav Mehta, 28"` without counters; preserved master colors unchanged. | Accepted-master palette (`#FFFFFF`, `#13171C`, `#1B4EB4`, `#B3261E`) vs `MainActivity` Material 3 defaults remains an unresolved visual spec choice. |
+| `PR16-R5` | Replaced ad-hoc script with portable `android/tests/run_d02_journey.py`; executed `:app:assembleDebug :app:lintDebug :app:testDebugUnitTest` (`0` errors, `3` pre-existing warnings, `NO-SOURCE`) and fresh emulator suite (`100%`/`200%` font scales, scrim/Back/Keep dismissals, R1 guard, recreation reset, modal TalkBack checks) saved in `android/review-evidence/d02-journey/`. | TalkBack synthesized audio speech/earcons were not captured in headless emulator checks (`liveRegion` verified in source; reading order, labels, containment, focus return, and >=48dp targets verified via UIAutomator + `dumpsys accessibility`). |
+
+Verification & recovery state:
+- Code commit `1522f3f4383a9c83262db1f6f2e9592e85a3e391` built APK `f7a2abd9b7a830c778792fc2ea3024ba1cae56649e8992d755d752ce2732334a` (`11,608,931` bytes); verified on `emulator-5554` (`Pixel_6a`, Android 13 / API 33, `420 dpi`, `1080x2400`) with font/accessibility settings restored cleanly on exit.
+- Pending Codex Cloud independent verification of PR #16; draft PR stays unmerged.

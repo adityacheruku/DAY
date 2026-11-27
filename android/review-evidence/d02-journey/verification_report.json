@@ -1,0 +1,67 @@
+{
+  "serial": "emulator-5554",
+  "apk": {
+    "apk_path": "android/app/build/outputs/apk/debug/app-debug.apk",
+    "apk_sha256": "f7a2abd9b7a830c778792fc2ea3024ba1cae56649e8992d755d752ce2732334a",
+    "apk_bytes": 11608931,
+    "launchers": [
+      "launchable-activity: name='com.day.scaffold.MainActivity'  label='' icon=''"
+    ],
+    "permissions": [
+      "permission",
+      "uses-permission"
+    ]
+  },
+  "device": {
+    "serial": "emulator-5554",
+    "api_level": "33",
+    "android_release": "13",
+    "density_dpi": 420,
+    "size": "1080x2400"
+  },
+  "talkback": {
+    "service_bound_and_active": true,
+    "reading_order_verified": true,
+    "dialog_window_containment_verified": true,
+    "dialog_back_focus_return_verified": true,
+    "live_region_mode_set_in_source": "Polite (status rows in D02JourneyScreens.kt)",
+    "unverified_in_headless_emulator": "TalkBack synthesized audio speech & earcon output not captured/audited."
+  },
+  "a11y_geometry": {
+    "01_clean_discovery": {
+      "clickable_count": 5,
+      "min_target_px": 126,
+      "small_targets": [],
+      "unlabeled": [],
+      "offscreen": []
+    },
+    "03_clean_no_request": {
+      "clickable_count": 4,
+      "min_target_px": 126,
+      "small_targets": [],
+      "unlabeled": [],
+      "offscreen": []
+    },
+    "04_clean_pending_master": {
+      "clickable_count": 4,
+      "min_target_px": 126,
+      "small_targets": [],
+      "unlabeled": [],
+      "offscreen": []
+    },
+    "08_clean_confirm_dialog_200pct": {
+      "clickable_count": 2,
+      "min_target_px": 126,
+      "small_targets": [],
+      "unlabeled": [],
+      "offscreen": []
+    },
+    "09_clean_unknown_200pct": {
+      "clickable_count": 4,
+      "min_target_px": 126,
+      "small_targets": [],
+      "unlabeled": [],
+      "offscreen": []
+    }
+  }
+}
