@@ -40,8 +40,22 @@ From `backend/`, install the opt-in dependencies and run the suite explicitly.
 
 ```sh
 uv sync --locked --group postgres
-uv run --locked --group postgres pytest integration_tests
+uv run --locked --group postgres python -m pytest -W error integration_tests
 ```
+
+### B01 meetup persistence tests and local demo
+
+The accepted B01 PostgreSQL integration tests live under `backend/integration_tests/b01/` and run with the same opt-in `postgres` group and disposable Linux Docker PostgreSQL 17.12 harness (`uv run --locked --group postgres python -m pytest -W error integration_tests/b01`). Application-service and migration-runner unit checks run in the default suite (`uv run --locked python -m pytest -W error tests/test_meetup_application_service.py`) without requiring Docker or `psycopg`.
+
+To run the repeatable local demonstration against an explicitly selected disposable PostgreSQL 17.12 database (never automatic on app startup):
+
+```sh
+uv run --locked --group postgres python demo_b01.py --dsn "<disposable-postgres-dsn>"
+# or pass the DSN via an environment variable name:
+uv run --locked --group postgres python demo_b01.py --env-dsn DAY_DEMO_DSN
+```
+
+Migrations in `backend/migrations/` are applied explicitly by `day_backend.adapters.postgres.migrations.apply_migrations`; importing `day_backend` or starting Uvicorn does not migrate or connect to PostgreSQL. See [the B01 persistence specification](../docs/data/b01-meetup-persistence.md).
 
 Each pytest session creates a uniquely named and labeled container with `--pull=never`, a Docker-assigned port bound to `127.0.0.1`, and database storage in tmpfs, then starts it separately. The fixture generates disposable credentials and uses synthetic test data. Run it without a DSN. Docker calls and readiness waits are bounded. Teardown matches the exact container name and session label, then force-removes that container and its anonymous volumes.
 

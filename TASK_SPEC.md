@@ -1,3 +1,61 @@
+# Active execution contract — B01 PostgreSQL persistence and application services
+
+- **Authority:** User-authorized B01 backend persistence, application-service, real PostgreSQL integration test, and local demonstration batch (2026-11-28), implementing accepted B01 rules (`AP-014` / `D-007`–`D-014` / `D-024`) and reusing accepted S1–S4 domain evaluators without changing them.
+- **Baseline:** `origin/main` `86a5fa04c5158068b5ad2169072fec504879dcc9` (branch `implement/b01-persistence-service`, isolated worktree; existing `main` checkout and other worktrees preserved).
+- **Assumptions and trust boundaries:**
+  - `actor_id` inputs are trusted internal strings from a future approved access boundary; they do not authenticate callers or verify age/phone/identity eligibility (`D-020`–`D-023` remain unresolved).
+  - Fixture plan provisioning is development/test support only, not an approved public plan-posting workflow.
+  - Transport idempotency keys (`Idempotency-Key` / `idempotency_records`), HTTP routes/mappings, retention/deletion jobs, coordination/notes/messages, and placeholder `users`/`movies`/`theatres` tables are excluded.
+  - Identity and catalog foreign keys are deferred until approved `D-015`/`D-020`–`D-022` schemas exist; synthetic opaque references are stored as validated non-empty text IDs (`plans.organizer_id`, `plans.movie_id`, `plans.theatre_id`, `join_requests.requester_id`).
+
+## File manifest
+
+### Executable paths
+- `backend/migrations/0001_b01_plans_and_requests.sql` — Additive initial PostgreSQL DDL (`plans`, `join_requests`, keys, lifetime `(plan_id, requester_id)` uniqueness across all statuses, check constraints, and indexes; no derived seat-counter column or membership table, no deletion/retention triggers).
+- `backend/day_backend/application/__init__.py` — Application package public exports.
+- `backend/day_backend/application/models.py` — Immutable input/result DTOs, outcome/reason enums, derived plan status, and sanitized input/service types suitable for later transport mapping.
+- `backend/day_backend/application/ports.py` — Framework-free unit-of-work and transaction protocols plus contention, uniqueness, persistence, and uncertain-commit error abstractions.
+- `backend/day_backend/application/services.py` — `MeetupParticipationService` orchestrating pending interest creation, approve/decline decisions, withdrawal, versioned capacity resize, versioned cancellation, requester-own read, and organizer request review via accepted `day_backend.domain.*` evaluators.
+- `backend/day_backend/adapters/__init__.py` — Adapters package marker.
+- `backend/day_backend/adapters/postgres/__init__.py` — PostgreSQL adapter exports.
+- `backend/day_backend/adapters/postgres/migrations.py` — Explicit, non-automatic transactional migration runner (`schema_migrations` bookkeeping, normalized SHA-256 checksum verification, safe repeat application, mismatch detection).
+- `backend/day_backend/adapters/postgres/repository.py` — `PostgresMeetupUnitOfWork` over Psycopg-compatible connections (parameterized SQL, `READ COMMITTED`, `FOR UPDATE` plan-before-request lock order, post-lock approved count, post-lock `clock_timestamp()` UTC read, bounded `lock_timeout`/`statement_timeout`, SQLSTATE error mapping, `UNKNOWN` uncertain-commit detection, and dev/test `provision_fixture_plan`).
+- `backend/tests/test_meetup_application_service.py` — Focused service, adapter-SQL-protocol, migration-runner, rollback, error-sanitization, and uncertain-commit unit tests (running in default `uv sync --locked` suite).
+- `backend/integration_tests/b01/__init__.py` — B01 PostgreSQL integration test package marker.
+- `backend/integration_tests/b01/test_migrations.py` — Empty DB migration, idempotent reapply, changed-migration failure, and no auto-migration on import/startup tests against PostgreSQL 17.12.
+- `backend/integration_tests/b01/test_meetup_persistence.py` — Service + adapter PostgreSQL 17.12 integration tests covering all mutations (applied/rejected/unchanged), narrowly scoped reads, unauthorized/mismatched cases, lifetime duplicates across all 4 statuses, fresh-connection persistence, injected mid-write rollback, bounded contention, uncertain-commit `UNKNOWN`, and secret-free error/log verification.
+- `backend/integration_tests/b01/test_meetup_concurrency.py` — Concurrent PostgreSQL 17.12 tests using explicit locks/barriers/`pg_stat_activity`: last-seat approvals, approval vs resize/cancel, withdrawal vs approval, parallel duplicate creates, and lock waiter crossing the screening cutoff.
+- `backend/demo_b01.py` — Repeatable local CLI demonstration against an explicitly passed disposable PostgreSQL DSN (`--dsn` / `--env-dsn`).
+
+### Documentation paths
+- `TASK_SPEC.md` — Active contract, manifest, acceptance criteria, and execution/blocker evidence (preserving historical sections below).
+- `backend/README.md` — Commands for service tests, disposable PostgreSQL B01 integration tests, and the repeatable local demo.
+- `docs/data/b01-meetup-persistence.md` — Focused meetup persistence specification covering schema, invariants, lock order, migration bookkeeping, uncertain-commit handling, and deferred identity/catalog FK gates.
+
+### Preserved boundaries
+- Pure domain modules and tests (`backend/day_backend/domain/*`, `backend/tests/test_request_transitions.py`, `test_plan_cancellation.py`, `test_capacity_adjustment.py`, `test_request_creation.py`, `test_domain_composition.py`).
+- HTTP wiring (`backend/day_backend/main.py`, `backend/tests/test_scaffold.py`) and frozen OpenAPI (`docs/api/openapi.yaml`, git blob SHA-256 `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
+- Disposable harness (`backend/integration_tests/conftest.py`, `test_postgres.py`), foundation tests (`backend/foundation_tests/*`), `backend/pyproject.toml`, `backend/uv.lock`, `android/**`, `.github/**`, and B02/B03 policy status.
+
+## Acceptance criteria and verification status
+- **Tests-first RED (observed):**
+  - `uv run --locked python -m pytest -W error tests/test_meetup_application_service.py`: exited `2`, `0 collected / 1 error` (`ModuleNotFoundError: No module named 'day_backend.adapters'`, `0.45s`).
+  - `uv run --locked --group postgres python -m pytest -W error integration_tests/b01`: exited `2`, `0 collected / 3 errors` (`ModuleNotFoundError: No module named 'day_backend.adapters'`, `0.58s`).
+- **Implementer-executed checks (Windows x64 host, `uv 0.13.9`, `CPython 3.12.16`):**
+  - `uv lock --check`: **passed** (exit `0`).
+  - `uv sync --locked`: **passed** (exit `0`).
+  - `uv run --locked python -m pytest -W error tests/test_meetup_application_service.py`: **7 passed in 0.34s** (exit `0`).
+  - `uv run --locked python -m pytest -W error`: **589 passed in 3.86s** (exit `0`; includes all 582 existing domain/composition/scaffold tests + 7 new application/adapter/migration tests).
+  - `uv sync --locked --group postgres --group quality`: **passed** (exit `0`, installed `psycopg==3.3.9`, `psycopg-binary==3.3.9`, `pyyaml==6.0.3`, `tzdata==2026.6`).
+  - `uv run --locked --group quality python -m pytest -W error foundation_tests/test_boundaries.py`: **4 passed in 0.10s** (exit `0`). Note: `foundation_tests/test_contract.py::test_frozen_contract_bytes_and_structure` checks raw working-tree bytes on Windows CRLF checkout (`86b6a642...`), while `git cat-file blob HEAD:docs/api/openapi.yaml` SHA-256 is **`f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`** (preserved unchanged).
+  - `uv run --locked --group postgres python -m py_compile demo_b01.py` and `demo_b01.py --help`: **passed** (exit `0`).
+  - `uv run --locked --group postgres python -m pytest --collect-only -q integration_tests`: **16 tests collected in 0.14s** (5 existing + 11 new B01 tests).
+- **Blocked on Windows implementer host (requires Linux Docker `/var/run/docker.sock`):**
+  - `uv run --locked --group postgres python -m pytest -W error integration_tests/b01`: **11 errors in 0.73s** (`Local Docker could not contact /var/run/docker.sock (start local Docker and check access).`). Windows `docker.exe --host unix:///var/run/docker.sock` fails with `protocol not available`, Docker Desktop / WSL has no Linux distribution installed, and unmodified [conftest.py](backend/integration_tests/conftest.py) enforces `operating_system == "linux"` on `/var/run/docker.sock`.
+  - Consequent unexecuted live PostgreSQL 17.12 checks on this host: `integration_tests/b01` live execution (including 3 repeated concurrency runs and container cleanup verification) and live `demo_b01.py` run against a disposable PostgreSQL 17.12 database. Native Windows PostgreSQL was **not** substituted per task instructions. These checks remain **Blocked** on this host and ready for independent execution in Codex Cloud's Linux Docker environment.
+
+---
+
 # Active execution contract — VME B01-S2 pilot
 
 Authority: AP-018, user VME adoption/pilot instruction. S2 implementation authorized; S3/S4 explicitly excluded. PR #9 already merged at 4d8e843 after prior exact-head/base/clean verification; current readback matches reviewed head 3369d05fa708df390c4cebe8ca5ff120e288294c and base b296199. Do not merge it again. PR #10 is now merged documentation, a separate batch proposal, not authority for S3/S4.
