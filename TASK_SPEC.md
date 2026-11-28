@@ -1,3 +1,49 @@
+# Active execution contract — B01 connected vertical slice
+
+- **Authority & lineage:** User-authorized connected vertical slice batch (2026-11-28) on isolated branch `implement/b01-connected-slice`, branched directly from preserved closed/unmerged PR #20 head `f1cf60117df5b9beb6f6e9c6029441dfea4a685d` (main baseline `86a5fa04c5158068b5ad2169072fec504879dcc9`). Preserves PR #20 ancestry (`implement/b01-persistence-service` remains closed/unmerged) and reuses its inherited persistence implementation + `PR20-R1`–`R4` corrections without treating correction logs as independent acceptance.
+- **Pending coordinator answers (not assumed or closed here):**
+  - Remaining partially addressed Cloud finding from PR #20: **pending coordinator supply** (ID not invented; not marked closed).
+  - Phone-only recovery rule and private DOB retention duration: **pending coordinator answer** (no DOB storage column/table is added in this slice).
+  - Live SMS provider selection/activation remains separate; local dev/test substitutes do not establish real mobile verification or launch readiness.
+- **Product decisions applied in this slice:**
+  - Initial access requires verified mobile + 18+ declaration (`declaration is not verified adulthood`); mandatory external ID/selfie verification deferred; public profile displays name + age only (`verification_state` stays private).
+  - Verification uncertainty stays unresolved (never fraud proof), providing correction/retry and appeal path (`verification_uncertain`).
+  - Accepted minimalist light-theme palette (`#FFFFFF`, `#13171C`, `#49454F`, `#B3261E`, `#1B4EB4`, `#E6E6E6`), Roboto (`FontFamily.SansSerif`), accessible text scaling (`100%` and `200%`), no annual age reminders, no silent merge/auto-reassignment.
+
+## Connected-slice file manifest
+
+### Backend additions & updates
+- `backend/day_backend/application/models.py`, `ports.py`, `services.py` — Add `list_meetups_for_actor` and `get_meetup_detail_for_actor` (read-only plan discovery + requester-own status without peer roster leakage).
+- `backend/day_backend/adapters/postgres/repository.py` — Implement `list_plans`, `list_approved_counts`, `list_requests_for_requester`, and classify `57P01`/`57P02` + `08xxx`/null SQLSTATEs as uncertain at `COMMIT`.
+- `backend/day_backend/transport/__init__.py`, `auth.py`, `fixtures.py`, `schemas.py`, `app.py` — Small FastAPI transport (`create_slice_app`) over `MeetupParticipationService`, fail-closed `AccessBoundary` (no caller actor headers or login bypasses), dev-only fixture metadata/catalog labels, and ADR-0006 `If-Plan-Version` enforcement; preserves `day_backend/main.py` (`/healthz`) and `tests/test_scaffold.py`.
+- `backend/dev_slice_server.py` — Explicit dev/test local ASGI server composition with signed opaque dev bearer tokens and optional dev-only fixture routes.
+- `backend/tests/test_slice_contract_and_transport.py` — Tests covering transport contract alignment against `docs/api/b01-connected-slice-openapi.yaml`, fail-closed missing auth, incomplete/uncertain onboarding access gates, full/closed/stale/inaccessible/uncertain mappings, organizer approval/decline/resize/cancel, and zero private roster leakage.
+- `backend/integration_tests/b01/test_transport_postgres.py` — End-to-end FastAPI transport + `PostgresMeetupUnitOfWork` PostgreSQL 17.12 integration test (when Linux Docker `/var/run/docker.sock` is available).
+- `docs/api/b01-connected-slice-openapi.yaml` — Explicit connected-slice OpenAPI 3.1 contract (separate from frozen historical `docs/api/openapi.yaml`).
+
+### Android additions & updates
+- `android/app/build.gradle.kts` — Add test-only `testImplementation("junit:junit:4.13.2")` for `:app:testDebugUnitTest`; runtime dependencies unchanged.
+- `android/app/src/main/AndroidManifest.xml`, `android/app/src/debug/AndroidManifest.xml`, `android/app/src/debug/res/xml/network_security_config.xml` — Declare `android.permission.INTERNET`, debug-only loopback cleartext (`127.0.0.1` / `10.0.2.2`), and `DebugConnectedSliceActivity`.
+- `android/app/src/main/kotlin/com/day/scaffold/MainActivity.kt` — Preserves fail-closed release entry screen (no hardcoded dev tokens or login bypass).
+- `android/app/src/main/kotlin/com/day/scaffold/meetup/` (`MeetupTheme.kt`, `SimpleJson.kt`, `MeetupModels.kt`, `MeetupHttpTransport.kt`, `MeetupController.kt`, `MeetupScreens.kt`) — Reusable light-theme Compose UI, JSON/HTTP repository, and state controller (Discover, Details, Express interest, Pending, Withdrawal confirmation, Unknown result + `"Check latest status"`, Confirmed withdrawn, My activity, Name+age Profile, zero reviewer counters/policy notes).
+- `android/app/src/debug/kotlin/com/day/scaffold/debug/DebugConnectedSliceActivity.kt` — Debug-only composition wiring explicit dev session base URL/bearer token across restarts.
+- `android/app/src/test/kotlin/com/day/scaffold/meetup/MeetupControllerTest.kt` — JVM unit tests against an in-process `HttpServer` exercising loading, empty, offline, unauthorized, uncertain appeal, full, closed, stale, unknown-commit guard, and restart reload.
+- `android/tests/test_scaffold_apk.py`, `android/tests/run_connected_slice.py`, `android/review-evidence/connected-slice/` — Least-privilege APK checks (`INTERNET` + receiver permission only) and repeatable connected Android + FastAPI emulator journey harness + evidence.
+
+### Documentation paths
+- `TASK_SPEC.md`, `backend/README.md`, `android/README.md`, `docs/data/b01-meetup-persistence.md` (strictly scoped updates).
+
+## Verification and limitations
+- **Android build, lint, and JVM unit tests** (`./gradlew.bat :app:assembleDebug :app:lintDebug :app:testDebugUnitTest`): `BUILD SUCCESSFUL` (`53 actionable tasks`, including `MeetupControllerTest` loading, empty, offline, unauthorized, uncertain-access appeal, full, closed, stale, unknown-commit guard, and restart reload cases).
+- **APK permission & boundary tests** (`pytest -W error ../android/tests/test_scaffold_apk.py`): `3 passed`.
+- **Connected emulator journey** (`python ../android/tests/run_connected_slice.py --self-test-only` and `--in-memory` on `emulator-5554`, APK SHA-256 `400414a3c91427cfc0f8eeca9114be13c8b0495da44a57fbfeff559c3ce86c1e`): `SELF_TEST_PASSED`, `CONNECTED_SLICE_EMULATOR_PASSED` against `DEV_ONLY_IN_MEMORY` `dev_slice_server.py`. Visually inspected 9 PNGs under `android/review-evidence/connected-slice/`. TalkBack service activation verified; spoken output, earcons, traversal order, and keyboard focus remain unverified.
+- **Backend unit + transport contract tests** (`uv run --locked python -m pytest -W error`): `593 passed`.
+- **Architecture boundary tests** (`uv run --locked --group quality python -m pytest -W error foundation_tests/test_boundaries.py`): `4 passed`. Full `foundation_tests`: `16 passed, 1 failed` (`test_frozen_contract_bytes_and_structure` only because Windows `core.autocrlf=true` working tree bytes hash to `86b6a642...`; `git cat-file blob HEAD:docs/api/openapi.yaml` matches `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`).
+- **PostgreSQL 17.12 integration suite** (`uv run --locked --group postgres python -m pytest -W error integration_tests/b01`): **Blocked** (`12 errors`: `Local Docker could not contact /var/run/docker.sock` on Windows). Neither `--in-memory` dev runs nor unit mocks are substituted as PostgreSQL runtime proof.
+- **Unresolved coordinator gates preserved**: PR #20 partially addressed Cloud finding (ID undisclosed by coordinator), phone-only account recovery policy, private DOB retention policy (no DOB stored), and live SMS provider selection/activation.
+
+---
+
 # Active execution contract — B01 PostgreSQL persistence and application services
 
 - **Authority:** User-authorized B01 backend persistence, application-service, real PostgreSQL integration test, and local demonstration batch (2026-11-28), implementing accepted B01 rules (`AP-014` / `D-007`–`D-014` / `D-024`) and reusing accepted S1–S4 domain evaluators without changing them.
