@@ -1,0 +1,17 @@
+{
+  "server_mode": "DEV_ONLY_IN_MEMORY",
+  "apk_sha256": "400414a3c91427cfc0f8eeca9114be13c8b0495da44a57fbfeff559c3ce86c1e",
+  "install_mode": "verified_fresh_install",
+  "emulator_serial": "emulator-5554",
+  "checks": {
+    "discovery_and_clean_ui": "passed",
+    "express_interest_persisted": "passed",
+    "restart_reload_pending": "passed",
+    "organizer_http_approve": "passed",
+    "pre_confirm_dismiss_no_send": "passed",
+    "withdraw_dialog_200pct_non_overlapping": "passed",
+    "restart_reload_withdrawn": "passed",
+    "unknown_result_check_latest_status": "passed",
+    "talkback_service_bound": "passed (service active; traversal/spoken output unverified)"
+  }
+}
