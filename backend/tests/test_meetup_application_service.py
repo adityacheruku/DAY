@@ -590,6 +590,44 @@ def test_postgres_uow_sql_order_and_secret_sanitization(
     assert "INSERT INTO plans" not in caplog.text
     assert conn.closed is True
 
+    # Server-confirmed rejection at COMMIT (e.g. deferred 40001 or 23505) guarantees rollback, NOT UNKNOWN
+    conn_40001 = _FakePgConnection(
+        commit_error=_FakeSqlError("deferred trigger serialization failure", sqlstate="40001")
+    )
+    conn_40001.plan_row = sample_plan_row
+    res_40001 = MeetupParticipationService(
+        PostgresMeetupUnitOfWork(lambda: conn_40001, lock_timeout_ms=250),
+        id_generator=lambda: "req-sql-40001",
+    ).create_interest(plan_id="plan-1", actor_id="guest-1")
+    assert res_40001.outcome is MutationOutcome.CONTENTION
+    assert res_40001.reason is MutationReason.DATABASE_CONTENTION
+    assert conn_40001.closed is True
+
+    conn_23505 = _FakePgConnection(
+        commit_error=_FakeSqlError("deferred unique violation", sqlstate="23505")
+    )
+    conn_23505.plan_row = sample_plan_row
+    res_23505 = MeetupParticipationService(
+        PostgresMeetupUnitOfWork(lambda: conn_23505, lock_timeout_ms=250),
+        id_generator=lambda: "req-sql-23505",
+    ).create_interest(plan_id="plan-1", actor_id="guest-1")
+    assert res_23505.outcome is MutationOutcome.REJECTED
+    assert res_23505.reason is MutationReason.ALREADY_EXISTS
+    assert conn_23505.closed is True
+
+    # Class-08 connection failure at COMMIT leaves outcome uncertain (UNKNOWN)
+    conn_08006 = _FakePgConnection(
+        commit_error=_FakeSqlError("connection broken during commit", sqlstate="08006")
+    )
+    conn_08006.plan_row = sample_plan_row
+    res_08006 = MeetupParticipationService(
+        PostgresMeetupUnitOfWork(lambda: conn_08006, lock_timeout_ms=250),
+        id_generator=lambda: "req-sql-08006",
+    ).create_interest(plan_id="plan-1", actor_id="guest-1")
+    assert res_08006.outcome is MutationOutcome.UNKNOWN
+    assert res_08006.reason is MutationReason.COMMIT_UNCERTAIN
+    assert conn_08006.closed is True
+
     # Read-only exit (zero writes performed) failing at commit closes cleanly as CONTENTION/PERSISTENCE_UNAVAILABLE
     conn_ro = _FakePgConnection(commit_error=_FakeSqlError("drop on close", sqlstate=None))
     uow_ro = PostgresMeetupUnitOfWork(lambda: conn_ro, lock_timeout_ms=250)

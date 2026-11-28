@@ -120,6 +120,10 @@ def _row_to_request(row: tuple[Any, ...]) -> StoredRequest:
     )
 
 
+def _is_connection_sqlstate(sqlstate: str | None) -> bool:
+    return not sqlstate or sqlstate.startswith("08")
+
+
 def _map_db_exception(exc: Exception, *, commit_stage: bool) -> PersistenceError:
     sqlstate = getattr(exc, "sqlstate", None)
     # Never log raw exception strings because driver errors may contain DSNs or SQL text.
@@ -128,7 +132,9 @@ def _map_db_exception(exc: Exception, *, commit_stage: bool) -> PersistenceError
         commit_stage,
         sqlstate or "none",
     )
-    if commit_stage:
+    # Only unacknowledged / class-08 connection failures at COMMIT leave outcome unknown;
+    # deterministic server SQLSTATE rejections during COMMIT guarantee rollback.
+    if commit_stage and _is_connection_sqlstate(sqlstate):
         return CommitUncertainError("Transaction commit outcome is uncertain")
     if sqlstate == _SQLSTATE_UNIQUE_VIOLATION:
         return DuplicateRequestError("Duplicate lifetime request")

@@ -237,6 +237,71 @@ def test_uncertain_commit_and_bounded_lock_wait_sanitize_secrets(
     assert res_unknown.reason is MutationReason.COMMIT_UNCERTAIN
     assert "SECRET_PW" not in caplog.text
 
+    # Fresh connection verifies lost-ack commit DID actually persist (and was not blindly retried).
+    with migrated_postgres.connect() as conn:
+        with conn.transaction():
+            uncertain_version = conn.execute(
+                "SELECT version FROM plans WHERE id = %s", (plan_id,)
+            ).fetchone()[0]
+            uncertain_rows = conn.execute(
+                "SELECT requester_id, status FROM join_requests WHERE plan_id = %s AND requester_id = %s",
+                (plan_id, "guest-uncertain"),
+            ).fetchall()
+    assert uncertain_version == 2
+    assert uncertain_rows == [("guest-uncertain", "pending")]
+
+    # Server-confirmed deferred rejection at COMMIT (SQLSTATE 40001) returns CONTENTION, not UNKNOWN,
+    # and fresh readback proves clean rollback.
+    rollback_plan_id = _seed_plan(migrated_postgres, capacity=2)
+    fn_name = f"pr20_r1_reject_commit_{uuid.uuid4().hex[:8]}"
+    trig_name = f"trg_{fn_name}"
+    with migrated_postgres.connect() as conn:
+        with conn.transaction():
+            conn.execute(
+                f"""
+                CREATE FUNCTION {fn_name}() RETURNS trigger AS $$
+                BEGIN
+                    IF NEW.requester_id = 'guest-rollback' THEN
+                        RAISE EXCEPTION 'deferred commit serialization failure'
+                            USING ERRCODE = '40001';
+                    END IF;
+                    RETURN NULL;
+                END;
+                $$ LANGUAGE plpgsql;
+                """
+            )
+            conn.execute(
+                f"""
+                CREATE CONSTRAINT TRIGGER {trig_name}
+                AFTER INSERT ON join_requests
+                DEFERRABLE INITIALLY DEFERRED
+                FOR EACH ROW
+                EXECUTE FUNCTION {fn_name}();
+                """
+            )
+    try:
+        res_confirmed_rollback = _new_service(migrated_postgres).create_interest(
+            plan_id=rollback_plan_id, actor_id="guest-rollback"
+        )
+        assert res_confirmed_rollback.outcome is MutationOutcome.CONTENTION
+        assert res_confirmed_rollback.reason is MutationReason.DATABASE_CONTENTION
+
+        with migrated_postgres.connect() as conn:
+            with conn.transaction():
+                rb_version = conn.execute(
+                    "SELECT version FROM plans WHERE id = %s", (rollback_plan_id,)
+                ).fetchone()[0]
+                rb_count = conn.execute(
+                    "SELECT COUNT(*) FROM join_requests WHERE plan_id = %s", (rollback_plan_id,)
+                ).fetchone()[0]
+        assert rb_version == 1
+        assert rb_count == 0
+    finally:
+        with migrated_postgres.connect() as conn:
+            with conn.transaction():
+                conn.execute(f"DROP TRIGGER IF EXISTS {trig_name} ON join_requests")
+                conn.execute(f"DROP FUNCTION IF EXISTS {fn_name}()")
+
     # Bounded lock wait returns CONTENTION / LOCK_TIMEOUT without leaking SQL
     with migrated_postgres.connect() as holder:
         with holder.transaction():
