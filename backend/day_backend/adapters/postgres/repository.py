@@ -121,7 +121,7 @@ def _row_to_request(row: tuple[Any, ...]) -> StoredRequest:
 
 
 def _is_connection_sqlstate(sqlstate: str | None) -> bool:
-    return not sqlstate or sqlstate.startswith("08")
+    return not sqlstate or sqlstate.startswith("08") or sqlstate in ("57P01", "57P02")
 
 
 def _map_db_exception(exc: Exception, *, commit_stage: bool) -> PersistenceError:
@@ -306,12 +306,30 @@ class _PostgresMeetupReadTransaction(MeetupReadTransaction):
         ).fetchone()
         return _row_to_plan(row) if row is not None else None
 
+    def list_plans(self) -> tuple[StoredPlan, ...]:
+        rows = self._conn.execute(
+            f"SELECT {_PLAN_COLUMNS} FROM plans ORDER BY starts_at ASC, id ASC"
+        ).fetchall()
+        return tuple(_row_to_plan(row) for row in rows)
+
     def get_request_by_pair(self, plan_id: str, requester_id: str) -> StoredRequest | None:
         row = self._conn.execute(
             f"SELECT {_REQUEST_COLUMNS} FROM join_requests WHERE plan_id = %s AND requester_id = %s",
             (plan_id, requester_id),
         ).fetchone()
         return _row_to_request(row) if row is not None else None
+
+    def list_requests_for_requester(self, requester_id: str) -> tuple[StoredRequest, ...]:
+        rows = self._conn.execute(
+            f"""
+            SELECT {_REQUEST_COLUMNS}
+            FROM join_requests
+            WHERE requester_id = %s
+            ORDER BY created_at DESC, id DESC
+            """,
+            (requester_id,),
+        ).fetchall()
+        return tuple(_row_to_request(row) for row in rows)
 
     def list_requests_for_plan(self, plan_id: str) -> tuple[StoredRequest, ...]:
         rows = self._conn.execute(
@@ -332,6 +350,12 @@ class _PostgresMeetupReadTransaction(MeetupReadTransaction):
         ).fetchone()
         assert row is not None
         return int(row[0])
+
+    def list_approved_counts(self) -> dict[str, int]:
+        rows = self._conn.execute(
+            "SELECT plan_id, COUNT(*)::integer FROM join_requests WHERE status = 'approved' GROUP BY plan_id"
+        ).fetchall()
+        return {str(plan_id): int(count) for plan_id, count in rows}
 
     def read_clock(self) -> datetime:
         row = self._conn.execute("SELECT clock_timestamp()").fetchone()

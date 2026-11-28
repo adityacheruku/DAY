@@ -1,0 +1,247 @@
+openapi: 3.1.0
+info:
+  title: Day Connected Slice API
+  version: "0.1.0"
+  description: >
+    Explicit connected vertical slice contract over accepted B01 meetup persistence
+    and application services. Separate from frozen historical docs/api/openapi.yaml.
+paths:
+  /healthz:
+    get:
+      operationId: healthz
+      responses:
+        "200":
+          description: Operational health probe
+  /slice/v1/me/access:
+    get:
+      operationId: getMyAccessStatus
+      responses:
+        "200":
+          description: Authenticated caller access status and retry/appeal flags
+        "401":
+          description: Missing or invalid bearer authentication
+        "503":
+          description: Authentication boundary unconfigured (fail-closed)
+  /slice/v1/meetups:
+    get:
+      operationId: listFixtureMeetups
+      responses:
+        "200":
+          description: Fictional fixture meetup summaries paired only with own requests
+        "401":
+          description: Missing or invalid bearer authentication
+        "403":
+          description: Incomplete onboarding or unresolved verification uncertainty
+        "503":
+          description: Fail-closed auth or service contention
+  /slice/v1/meetups/{plan_id}:
+    get:
+      operationId: getFixtureMeetupDetail
+      parameters:
+        - name: plan_id
+          in: path
+          required: true
+      responses:
+        "200":
+          description: Fictional fixture meetup detail and own request status
+        "400":
+          description: Invalid identifier
+        "401":
+          description: Missing or invalid bearer authentication
+        "403":
+          description: Incomplete onboarding or unresolved verification uncertainty
+        "404":
+          description: Meetup not found
+        "503":
+          description: Fail-closed auth or service contention
+  /slice/v1/meetups/{plan_id}/my-request:
+    get:
+      operationId: getMyRequestStatus
+      parameters:
+        - name: plan_id
+          in: path
+          required: true
+      responses:
+        "200":
+          description: Authoritative requester-own status for Check latest status
+        "400":
+          description: Invalid identifier
+        "401":
+          description: Missing or invalid bearer authentication
+        "403":
+          description: Incomplete onboarding or unresolved verification uncertainty
+        "404":
+          description: Meetup inaccessible or not found
+        "503":
+          description: Fail-closed auth or service contention
+  /slice/v1/meetups/{plan_id}/interest:
+    post:
+      operationId: expressInterest
+      parameters:
+        - name: plan_id
+          in: path
+          required: true
+      responses:
+        "201":
+          description: Pending request created
+        "400":
+          description: Invalid identifier
+        "401":
+          description: Missing or invalid bearer authentication
+        "403":
+          description: Incomplete onboarding, uncertainty, or organizer self-request
+        "404":
+          description: Meetup not found
+        "409":
+          description: Already exists, closed, or full
+        "503":
+          description: Fail-closed auth, contention, or uncertain commit
+  /slice/v1/meetups/{plan_id}/requests/{request_id}/withdraw:
+    post:
+      operationId: withdrawOwnRequest
+      parameters:
+        - name: plan_id
+          in: path
+          required: true
+        - name: request_id
+          in: path
+          required: true
+      responses:
+        "200":
+          description: Withdrawal applied or idempotent current-state replay
+        "400":
+          description: Invalid identifier
+        "401":
+          description: Missing or invalid bearer authentication
+        "403":
+          description: Incomplete onboarding or unresolved verification uncertainty
+        "404":
+          description: Meetup or request not accessible
+        "409":
+          description: Plan closed or invalid transition
+        "503":
+          description: Fail-closed auth, contention, or commit_uncertain
+  /slice/v1/organizer/meetups/{plan_id}/requests:
+    get:
+      operationId: listOrganizerRequests
+      parameters:
+        - name: plan_id
+          in: path
+          required: true
+      responses:
+        "200":
+          description: Organizer-scoped request review list
+        "400":
+          description: Invalid identifier
+        "401":
+          description: Missing or invalid bearer authentication
+        "403":
+          description: Incomplete onboarding or unresolved verification uncertainty
+        "404":
+          description: Plan not found or caller is not the organizer
+        "503":
+          description: Fail-closed auth or service contention
+  /slice/v1/organizer/meetups/{plan_id}/requests/{request_id}/approve:
+    post:
+      operationId: approveRequest
+      parameters:
+        - name: plan_id
+          in: path
+          required: true
+        - name: request_id
+          in: path
+          required: true
+      responses:
+        "200":
+          description: Approval applied or idempotent current-state replay
+        "400":
+          description: Invalid identifier
+        "401":
+          description: Missing or invalid bearer authentication
+        "403":
+          description: Incomplete onboarding or unresolved verification uncertainty
+        "404":
+          description: Request not accessible to caller as organizer
+        "409":
+          description: Full, closed, or invalid transition
+        "503":
+          description: Fail-closed auth, contention, or uncertain commit
+  /slice/v1/organizer/meetups/{plan_id}/requests/{request_id}/decline:
+    post:
+      operationId: declineRequest
+      parameters:
+        - name: plan_id
+          in: path
+          required: true
+        - name: request_id
+          in: path
+          required: true
+      responses:
+        "200":
+          description: Decline applied or idempotent current-state replay
+        "400":
+          description: Invalid identifier
+        "401":
+          description: Missing or invalid bearer authentication
+        "403":
+          description: Incomplete onboarding or unresolved verification uncertainty
+        "404":
+          description: Request not accessible to caller as organizer
+        "409":
+          description: Closed or invalid transition
+        "503":
+          description: Fail-closed auth, contention, or uncertain commit
+  /slice/v1/organizer/meetups/{plan_id}/capacity:
+    patch:
+      operationId: resizeMeetupCapacity
+      parameters:
+        - name: plan_id
+          in: path
+          required: true
+      responses:
+        "200":
+          description: Capacity updated or unchanged at current version
+        "400":
+          description: Invalid identifier or version header
+        "401":
+          description: Missing or invalid bearer authentication
+        "403":
+          description: Caller is not organizer or onboarding blocked
+        "404":
+          description: Meetup not found
+        "409":
+          description: Closed or below approved occupancy
+        "412":
+          description: Stale If-Plan-Version
+        "422":
+          description: Capacity outside 1..10
+        "428":
+          description: Missing If-Plan-Version header
+        "503":
+          description: Fail-closed auth, contention, or uncertain commit
+  /slice/v1/organizer/meetups/{plan_id}/cancel:
+    post:
+      operationId: cancelMeetup
+      parameters:
+        - name: plan_id
+          in: path
+          required: true
+      responses:
+        "200":
+          description: Plan cancelled
+        "400":
+          description: Invalid identifier or version header
+        "401":
+          description: Missing or invalid bearer authentication
+        "403":
+          description: Caller is not organizer or onboarding blocked
+        "404":
+          description: Meetup not found
+        "409":
+          description: Already cancelled or past cutoff
+        "412":
+          description: Stale If-Plan-Version
+        "428":
+          description: Missing If-Plan-Version header
+        "503":
+          description: Fail-closed auth, contention, or uncertain commit

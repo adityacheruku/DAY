@@ -42,6 +42,7 @@ class DecisionAction(Enum):
 
 class ReadOutcome(Enum):
     FOUND = "found"
+    NOT_FOUND = "not_found"
     INACCESSIBLE = "inaccessible"
     CONTENTION = "contention"
 
@@ -248,3 +249,27 @@ class OrganizerRequestsResult:
     reason: MutationReason | None = None
     plan: PlanView | None = None
     requests: tuple[RequestView, ...] = ()
+
+
+@dataclass(frozen=True)
+class MeetupSummaryView:
+    plan: PlanView
+    organizer_id: str
+    movie_id: str
+    theatre_id: str
+    theatre_timezone: str
+    my_request: RequestView | None = None
+
+
+@dataclass(frozen=True)
+class MeetupDiscoveryResult:
+    outcome: ReadOutcome
+    reason: MutationReason | None = None
+    meetups: tuple[MeetupSummaryView, ...] = ()
+
+
+@dataclass(frozen=True)
+class MeetupDetailResult:
+    outcome: ReadOutcome
+    reason: MutationReason | None = None
+    meetup: MeetupSummaryView | None = None

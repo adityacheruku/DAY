@@ -9,6 +9,9 @@ from day_backend.application.models import (
     CancelPlanResult,
     CreateInterestResult,
     DecisionAction,
+    MeetupDetailResult,
+    MeetupDiscoveryResult,
+    MeetupSummaryView,
     MutationOutcome,
     MutationReason,
     OrganizerRequestsResult,
@@ -516,6 +519,84 @@ class MeetupParticipationService:
                 )
         except PersistenceError as exc:
             return OrganizerRequestsResult(
+                outcome=ReadOutcome.CONTENTION,
+                reason=_map_read_error(exc),
+            )
+
+    def list_meetups_for_actor(self, *, actor_id: str) -> MeetupDiscoveryResult:
+        """Read plan discovery summaries paired only with the caller's own requests."""
+        actor_id = require_identifier(actor_id, "actor_id")
+        try:
+            with self._uow.read_transaction() as tx:
+                plans = tx.list_plans()
+                approved_counts = tx.list_approved_counts()
+                evaluated_at = tx.read_clock()
+                own_requests = {
+                    req.plan_id: RequestView.from_stored(req)
+                    for req in tx.list_requests_for_requester(actor_id)
+                }
+                summaries = tuple(
+                    MeetupSummaryView(
+                        plan=_to_plan_view(
+                            plan,
+                            approved_counts.get(plan.plan_id, 0),
+                            evaluated_at,
+                        ),
+                        organizer_id=plan.organizer_id,
+                        movie_id=plan.movie_id,
+                        theatre_id=plan.theatre_id,
+                        theatre_timezone=plan.theatre_timezone,
+                        my_request=(
+                            None
+                            if actor_id == plan.organizer_id
+                            else own_requests.get(plan.plan_id)
+                        ),
+                    )
+                    for plan in plans
+                )
+                return MeetupDiscoveryResult(outcome=ReadOutcome.FOUND, meetups=summaries)
+        except PersistenceError as exc:
+            return MeetupDiscoveryResult(
+                outcome=ReadOutcome.CONTENTION,
+                reason=_map_read_error(exc),
+            )
+
+    def get_meetup_detail_for_actor(
+        self, *, plan_id: str, actor_id: str
+    ) -> MeetupDetailResult:
+        """Read one plan summary and the caller's own request status, never peer roster."""
+        plan_id = require_identifier(plan_id, "plan_id")
+        actor_id = require_identifier(actor_id, "actor_id")
+        try:
+            with self._uow.read_transaction() as tx:
+                plan = tx.get_plan(plan_id)
+                if plan is None:
+                    return MeetupDetailResult(
+                        outcome=ReadOutcome.NOT_FOUND,
+                        reason=MutationReason.NOT_FOUND,
+                    )
+                approved_count = tx.count_approved_requests(plan_id)
+                evaluated_at = tx.read_clock()
+                own_req = (
+                    None
+                    if actor_id == plan.organizer_id
+                    else tx.get_request_by_pair(plan_id, actor_id)
+                )
+                return MeetupDetailResult(
+                    outcome=ReadOutcome.FOUND,
+                    meetup=MeetupSummaryView(
+                        plan=_to_plan_view(plan, approved_count, evaluated_at),
+                        organizer_id=plan.organizer_id,
+                        movie_id=plan.movie_id,
+                        theatre_id=plan.theatre_id,
+                        theatre_timezone=plan.theatre_timezone,
+                        my_request=(
+                            RequestView.from_stored(own_req) if own_req is not None else None
+                        ),
+                    ),
+                )
+        except PersistenceError as exc:
+            return MeetupDetailResult(
                 outcome=ReadOutcome.CONTENTION,
                 reason=_map_read_error(exc),
             )

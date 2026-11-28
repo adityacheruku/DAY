@@ -1,0 +1,737 @@
+"""FastAPI transport factory for the B01 connected vertical slice.
+
+Exposes only the explicit connected-slice routes over ``MeetupParticipationService``
+and a fail-closed ``AccessBoundary``. Preserves ``day_backend.main:app`` (/healthz)
+and frozen ``docs/api/openapi.yaml`` untouched.
+"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from day_backend.application.models import (
+    MeetupSummaryView,
+    MutationOutcome,
+    MutationReason,
+    ReadOutcome,
+    RequestView,
+)
+from day_backend.application.services import MeetupParticipationService
+from day_backend.transport.auth import (
+    AccessBoundary,
+    AccessEligibilityError,
+    AuthenticatedActor,
+    AuthenticationRequiredError,
+    AuthenticationUnavailableError,
+    FailClosedAccessBoundary,
+    VerificationState,
+    require_eligible_actor,
+)
+from day_backend.transport.fixtures import DEFAULT_FIXTURE_CATALOG, FixtureCatalog
+from day_backend.transport.schemas import (
+    AccessStatusResponse,
+    CancelPlanResponse,
+    ErrorEnvelope,
+    MeetupDetailResponse,
+    MeetupListResponse,
+    MeetupSummaryPayload,
+    MyRequestStatusResponse,
+    OrganizerRequestPayload,
+    OrganizerRequestsResponse,
+    RequestMutationResponse,
+    RequestRecordPayload,
+    ResizeCapacityRequest,
+    ResizeCapacityResponse,
+)
+
+
+def _error_response(
+    status_code: int,
+    *,
+    code: str,
+    message: str,
+    retry_supported: bool = False,
+    appeal_supported: bool = False,
+) -> JSONResponse:
+    body = ErrorEnvelope(
+        code=code,
+        message=message,
+        retry_supported=retry_supported,
+        appeal_supported=appeal_supported,
+    )
+    return JSONResponse(status_code=status_code, content=body.model_dump())
+
+
+def _to_request_payload(req: RequestView) -> RequestRecordPayload:
+    return RequestRecordPayload(
+        request_id=req.request_id,
+        plan_id=req.plan_id,
+        status=req.status.value,  # type: ignore[arg-type]
+        decided_at=req.decided_at,
+        withdrawn_at=req.withdrawn_at,
+        created_at=req.created_at,
+        updated_at=req.updated_at,
+    )
+
+
+def _to_meetup_payload(
+    summary: MeetupSummaryView, catalog: FixtureCatalog
+) -> MeetupSummaryPayload:
+    display = catalog.resolve_meetup(summary.movie_id, summary.theatre_id)
+    organizer = catalog.resolve_actor(summary.organizer_id)
+    return MeetupSummaryPayload(
+        plan_id=summary.plan.plan_id,
+        title=display.title,
+        venue=display.venue,
+        starts_at=summary.plan.starts_at,
+        theatre_timezone=summary.theatre_timezone,
+        capacity=summary.plan.capacity,
+        approved_count=summary.plan.approved_count,
+        available_seats=summary.plan.available_seats,
+        derived_status=summary.plan.derived_status.value,  # type: ignore[arg-type]
+        organizer_name=organizer.display_name,
+        organizer_age=organizer.age,
+        version=summary.plan.version,
+        my_request=(
+            _to_request_payload(summary.my_request)
+            if summary.my_request is not None
+            else None
+        ),
+    )
+
+
+def _parse_if_plan_version(raw: str | None) -> int:
+    if raw is None or not raw.strip():
+        raise HTTPException(
+            status_code=status.HTTP_428_PRECONDITION_REQUIRED,
+            detail=ErrorEnvelope(
+                code="plan_version_required",
+                message="If-Plan-Version header is required.",
+            ).model_dump(),
+        )
+    text = raw.strip()
+    if not text.isdigit() or int(text) < 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=ErrorEnvelope(
+                code="invalid_plan_version",
+                message="If-Plan-Version must be a positive integer.",
+            ).model_dump(),
+        )
+    return int(text)
+
+
+def _raise_for_mutation_failure(
+    outcome: MutationOutcome,
+    reason: MutationReason | None,
+    *,
+    private_resource: bool,
+) -> HTTPException:
+    if outcome is MutationOutcome.UNKNOWN:
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=ErrorEnvelope(
+                code="commit_uncertain",
+                message=(
+                    "We could not confirm the result. Check the latest status "
+                    "before taking another action."
+                ),
+            ).model_dump(),
+        )
+    if outcome is MutationOutcome.CONTENTION:
+        code = reason.value if reason is not None else "persistence_unavailable"
+        return HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=ErrorEnvelope(
+                code=code,
+                message="The service is temporarily busy. Please try again shortly.",
+            ).model_dump(),
+        )
+
+    assert reason is not None
+    if reason is MutationReason.NOT_FOUND:
+        return HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=ErrorEnvelope(
+                code="not_found",
+                message="Meetup or request was not found.",
+            ).model_dump(),
+        )
+    if reason is MutationReason.INACCESSIBLE:
+        if private_resource:
+            return HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=ErrorEnvelope(
+                    code="not_found",
+                    message="Meetup or request was not found.",
+                ).model_dump(),
+            )
+        return HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=ErrorEnvelope(
+                code="inaccessible",
+                message="You are not permitted to perform this operation.",
+            ).model_dump(),
+        )
+    if reason is MutationReason.STALE:
+        return HTTPException(
+            status_code=status.HTTP_412_PRECONDITION_FAILED,
+            detail=ErrorEnvelope(
+                code="stale_plan_version",
+                message="The meetup changed since it was loaded. Refresh and retry.",
+            ).model_dump(),
+        )
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=ErrorEnvelope(
+            code=reason.value,
+            message=f"Request could not be completed ({reason.value}).",
+        ).model_dump(),
+    )
+
+
+def create_slice_app(
+    *,
+    service: MeetupParticipationService | None = None,
+    access_boundary: AccessBoundary | None = None,
+    catalog: FixtureCatalog | None = None,
+    dev_fixture_router: APIRouter | None = None,
+) -> FastAPI:
+    """Create the FastAPI application for the B01 connected vertical slice."""
+    app = FastAPI(
+        title="Day Connected Slice API",
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    boundary: AccessBoundary = access_boundary or FailClosedAccessBoundary()
+    resolved_catalog = catalog or DEFAULT_FIXTURE_CATALOG
+
+    @app.exception_handler(HTTPException)
+    async def _http_exception_handler(_request, exc: HTTPException) -> JSONResponse:
+        if isinstance(exc.detail, dict) and "code" in exc.detail:
+            return JSONResponse(status_code=exc.status_code, content=exc.detail)
+        return _error_response(
+            exc.status_code,
+            code="request_error",
+            message=str(exc.detail or "Request failed."),
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_exception_handler(_request, _exc: RequestValidationError) -> JSONResponse:
+        return _error_response(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            code="validation_error",
+            message="Submitted payload failed validation.",
+        )
+
+    def _authenticate_actor(
+        authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    ) -> AuthenticatedActor:
+        try:
+            return boundary.authenticate(authorization)
+        except AuthenticationUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=ErrorEnvelope(
+                    code="authentication_unavailable",
+                    message=str(exc),
+                ).model_dump(),
+            ) from None
+        except AuthenticationRequiredError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=ErrorEnvelope(
+                    code="authentication_required",
+                    message=str(exc),
+                ).model_dump(),
+            ) from None
+
+    def _require_eligible(
+        actor: Annotated[AuthenticatedActor, Depends(_authenticate_actor)],
+    ) -> AuthenticatedActor:
+        try:
+            return require_eligible_actor(actor)
+        except AccessEligibilityError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=ErrorEnvelope(
+                    code=exc.code,
+                    message=exc.message,
+                    retry_supported=exc.retry_supported,
+                    appeal_supported=exc.appeal_supported,
+                ).model_dump(),
+            ) from None
+
+    def _require_service() -> MeetupParticipationService:
+        if service is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=ErrorEnvelope(
+                    code="service_unavailable",
+                    message="Meetup persistence service is not configured.",
+                ).model_dump(),
+            )
+        return service
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.get(
+        "/slice/v1/me/access",
+        response_model=AccessStatusResponse,
+        responses={401: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+    )
+    def get_my_access_status(
+        actor: Annotated[AuthenticatedActor, Depends(_authenticate_actor)],
+    ) -> AccessStatusResponse:
+        eligible = (
+            actor.mobile_verified
+            and actor.adult_declaration_accepted
+            and actor.verification_state is VerificationState.ELIGIBLE
+            and actor.declared_age is not None
+            and actor.declared_age >= 18
+        )
+        uncertain = actor.verification_state is VerificationState.UNCERTAIN_PENDING_APPEAL
+        return AccessStatusResponse(
+            access_eligible=eligible,
+            mobile_verified=actor.mobile_verified,
+            adult_declaration_accepted=actor.adult_declaration_accepted,
+            verification_state=actor.verification_state.value,
+            correction_retry_supported=not eligible,
+            appeal_supported=uncertain,
+            display_name=actor.display_name,
+            declared_age=actor.declared_age,
+        )
+
+    @app.get(
+        "/slice/v1/meetups",
+        response_model=MeetupListResponse,
+        responses={
+            401: {"model": ErrorEnvelope},
+            403: {"model": ErrorEnvelope},
+            503: {"model": ErrorEnvelope},
+        },
+    )
+    def list_fixture_meetups(
+        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        svc: Annotated[MeetupParticipationService, Depends(_require_service)],
+    ) -> MeetupListResponse:
+        res = svc.list_meetups_for_actor(actor_id=actor.actor_id)
+        if res.outcome is ReadOutcome.CONTENTION:
+            raise _raise_for_mutation_failure(
+                MutationOutcome.CONTENTION, res.reason, private_resource=False
+            )
+        return MeetupListResponse(
+            meetups=[_to_meetup_payload(m, resolved_catalog) for m in res.meetups]
+        )
+
+    @app.get(
+        "/slice/v1/meetups/{plan_id}",
+        response_model=MeetupDetailResponse,
+        responses={
+            400: {"model": ErrorEnvelope},
+            401: {"model": ErrorEnvelope},
+            403: {"model": ErrorEnvelope},
+            404: {"model": ErrorEnvelope},
+            503: {"model": ErrorEnvelope},
+        },
+    )
+    def get_fixture_meetup_detail(
+        plan_id: str,
+        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        svc: Annotated[MeetupParticipationService, Depends(_require_service)],
+    ) -> MeetupDetailResponse:
+        try:
+            res = svc.get_meetup_detail_for_actor(plan_id=plan_id, actor_id=actor.actor_id)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorEnvelope(code="invalid_identifier", message="Invalid identifier.").model_dump(),
+            ) from None
+        if res.outcome is ReadOutcome.NOT_FOUND:
+            raise _raise_for_mutation_failure(
+                MutationOutcome.REJECTED, MutationReason.NOT_FOUND, private_resource=False
+            )
+        if res.outcome is ReadOutcome.CONTENTION:
+            raise _raise_for_mutation_failure(
+                MutationOutcome.CONTENTION, res.reason, private_resource=False
+            )
+        assert res.meetup is not None
+        return MeetupDetailResponse(meetup=_to_meetup_payload(res.meetup, resolved_catalog))
+
+    @app.get(
+        "/slice/v1/meetups/{plan_id}/my-request",
+        response_model=MyRequestStatusResponse,
+        responses={
+            400: {"model": ErrorEnvelope},
+            401: {"model": ErrorEnvelope},
+            403: {"model": ErrorEnvelope},
+            404: {"model": ErrorEnvelope},
+            503: {"model": ErrorEnvelope},
+        },
+    )
+    def get_my_request_status(
+        plan_id: str,
+        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        svc: Annotated[MeetupParticipationService, Depends(_require_service)],
+    ) -> MyRequestStatusResponse:
+        try:
+            res = svc.get_requester_request_status(plan_id=plan_id, actor_id=actor.actor_id)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorEnvelope(code="invalid_identifier", message="Invalid identifier.").model_dump(),
+            ) from None
+        if res.outcome is ReadOutcome.INACCESSIBLE:
+            raise _raise_for_mutation_failure(
+                MutationOutcome.REJECTED, MutationReason.INACCESSIBLE, private_resource=True
+            )
+        if res.outcome is ReadOutcome.CONTENTION:
+            raise _raise_for_mutation_failure(
+                MutationOutcome.CONTENTION, res.reason, private_resource=True
+            )
+        assert res.plan is not None
+        return MyRequestStatusResponse(
+            plan_id=res.plan.plan_id,
+            capacity=res.plan.capacity,
+            approved_count=res.plan.approved_count,
+            available_seats=res.plan.available_seats,
+            derived_status=res.plan.derived_status.value,  # type: ignore[arg-type]
+            version=res.plan.version,
+            request=_to_request_payload(res.request) if res.request is not None else None,
+        )
+
+    @app.post(
+        "/slice/v1/meetups/{plan_id}/interest",
+        status_code=status.HTTP_201_CREATED,
+        response_model=RequestMutationResponse,
+        responses={
+            400: {"model": ErrorEnvelope},
+            401: {"model": ErrorEnvelope},
+            403: {"model": ErrorEnvelope},
+            404: {"model": ErrorEnvelope},
+            409: {"model": ErrorEnvelope},
+            503: {"model": ErrorEnvelope},
+        },
+    )
+    def express_interest(
+        plan_id: str,
+        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        svc: Annotated[MeetupParticipationService, Depends(_require_service)],
+    ) -> RequestMutationResponse:
+        try:
+            res = svc.create_interest(plan_id=plan_id, actor_id=actor.actor_id)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorEnvelope(code="invalid_identifier", message="Invalid identifier.").model_dump(),
+            ) from None
+        if res.outcome is not MutationOutcome.APPLIED:
+            raise _raise_for_mutation_failure(
+                res.outcome, res.reason, private_resource=False
+            )
+        assert res.request is not None and res.plan_version is not None
+        assert res.approved_count is not None and res.available_seats is not None
+        return RequestMutationResponse(
+            outcome="applied",
+            request=_to_request_payload(res.request),
+            plan_version=res.plan_version,
+            approved_count=res.approved_count,
+            available_seats=res.available_seats,
+        )
+
+    @app.post(
+        "/slice/v1/meetups/{plan_id}/requests/{request_id}/withdraw",
+        response_model=RequestMutationResponse,
+        responses={
+            400: {"model": ErrorEnvelope},
+            401: {"model": ErrorEnvelope},
+            403: {"model": ErrorEnvelope},
+            404: {"model": ErrorEnvelope},
+            409: {"model": ErrorEnvelope},
+            503: {"model": ErrorEnvelope},
+        },
+    )
+    def withdraw_own_request(
+        plan_id: str,
+        request_id: str,
+        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        svc: Annotated[MeetupParticipationService, Depends(_require_service)],
+    ) -> RequestMutationResponse:
+        try:
+            res = svc.withdraw_request(
+                plan_id=plan_id, request_id=request_id, actor_id=actor.actor_id
+            )
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorEnvelope(code="invalid_identifier", message="Invalid identifier.").model_dump(),
+            ) from None
+        if res.outcome not in (MutationOutcome.APPLIED, MutationOutcome.UNCHANGED):
+            raise _raise_for_mutation_failure(
+                res.outcome, res.reason, private_resource=True
+            )
+        assert res.request is not None and res.plan_version is not None
+        assert res.approved_count is not None and res.available_seats is not None
+        return RequestMutationResponse(
+            outcome=res.outcome.value,  # type: ignore[arg-type]
+            request=_to_request_payload(res.request),
+            plan_version=res.plan_version,
+            approved_count=res.approved_count,
+            available_seats=res.available_seats,
+        )
+
+    @app.get(
+        "/slice/v1/organizer/meetups/{plan_id}/requests",
+        response_model=OrganizerRequestsResponse,
+        responses={
+            400: {"model": ErrorEnvelope},
+            401: {"model": ErrorEnvelope},
+            403: {"model": ErrorEnvelope},
+            404: {"model": ErrorEnvelope},
+            503: {"model": ErrorEnvelope},
+        },
+    )
+    def list_organizer_requests(
+        plan_id: str,
+        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        svc: Annotated[MeetupParticipationService, Depends(_require_service)],
+    ) -> OrganizerRequestsResponse:
+        try:
+            res = svc.list_organizer_requests(plan_id=plan_id, actor_id=actor.actor_id)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorEnvelope(code="invalid_identifier", message="Invalid identifier.").model_dump(),
+            ) from None
+        if res.outcome is ReadOutcome.INACCESSIBLE:
+            raise _raise_for_mutation_failure(
+                MutationOutcome.REJECTED, MutationReason.INACCESSIBLE, private_resource=True
+            )
+        if res.outcome is ReadOutcome.CONTENTION:
+            raise _raise_for_mutation_failure(
+                MutationOutcome.CONTENTION, res.reason, private_resource=True
+            )
+        assert res.plan is not None
+        payloads = []
+        for req in res.requests:
+            actor_info = resolved_catalog.resolve_actor(req.requester_id)
+            payloads.append(
+                OrganizerRequestPayload(
+                    request_id=req.request_id,
+                    plan_id=req.plan_id,
+                    requester_id=req.requester_id,
+                    requester_name=actor_info.display_name,
+                    requester_age=actor_info.age,
+                    status=req.status.value,  # type: ignore[arg-type]
+                    decided_at=req.decided_at,
+                    withdrawn_at=req.withdrawn_at,
+                    created_at=req.created_at,
+                    updated_at=req.updated_at,
+                )
+            )
+        return OrganizerRequestsResponse(
+            plan_id=res.plan.plan_id,
+            capacity=res.plan.capacity,
+            approved_count=res.plan.approved_count,
+            available_seats=res.plan.available_seats,
+            derived_status=res.plan.derived_status.value,  # type: ignore[arg-type]
+            version=res.plan.version,
+            requests=payloads,
+        )
+
+    @app.post(
+        "/slice/v1/organizer/meetups/{plan_id}/requests/{request_id}/approve",
+        response_model=RequestMutationResponse,
+        responses={
+            400: {"model": ErrorEnvelope},
+            401: {"model": ErrorEnvelope},
+            403: {"model": ErrorEnvelope},
+            404: {"model": ErrorEnvelope},
+            409: {"model": ErrorEnvelope},
+            503: {"model": ErrorEnvelope},
+        },
+    )
+    def approve_request(
+        plan_id: str,
+        request_id: str,
+        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        svc: Annotated[MeetupParticipationService, Depends(_require_service)],
+    ) -> RequestMutationResponse:
+        try:
+            res = svc.approve_request(
+                plan_id=plan_id, request_id=request_id, actor_id=actor.actor_id
+            )
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorEnvelope(code="invalid_identifier", message="Invalid identifier.").model_dump(),
+            ) from None
+        if res.outcome not in (MutationOutcome.APPLIED, MutationOutcome.UNCHANGED):
+            raise _raise_for_mutation_failure(
+                res.outcome, res.reason, private_resource=True
+            )
+        assert res.request is not None and res.plan_version is not None
+        assert res.approved_count is not None and res.available_seats is not None
+        return RequestMutationResponse(
+            outcome=res.outcome.value,  # type: ignore[arg-type]
+            request=_to_request_payload(res.request),
+            plan_version=res.plan_version,
+            approved_count=res.approved_count,
+            available_seats=res.available_seats,
+        )
+
+    @app.post(
+        "/slice/v1/organizer/meetups/{plan_id}/requests/{request_id}/decline",
+        response_model=RequestMutationResponse,
+        responses={
+            400: {"model": ErrorEnvelope},
+            401: {"model": ErrorEnvelope},
+            403: {"model": ErrorEnvelope},
+            404: {"model": ErrorEnvelope},
+            409: {"model": ErrorEnvelope},
+            503: {"model": ErrorEnvelope},
+        },
+    )
+    def decline_request(
+        plan_id: str,
+        request_id: str,
+        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        svc: Annotated[MeetupParticipationService, Depends(_require_service)],
+    ) -> RequestMutationResponse:
+        try:
+            res = svc.decline_request(
+                plan_id=plan_id, request_id=request_id, actor_id=actor.actor_id
+            )
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorEnvelope(code="invalid_identifier", message="Invalid identifier.").model_dump(),
+            ) from None
+        if res.outcome not in (MutationOutcome.APPLIED, MutationOutcome.UNCHANGED):
+            raise _raise_for_mutation_failure(
+                res.outcome, res.reason, private_resource=True
+            )
+        assert res.request is not None and res.plan_version is not None
+        assert res.approved_count is not None and res.available_seats is not None
+        return RequestMutationResponse(
+            outcome=res.outcome.value,  # type: ignore[arg-type]
+            request=_to_request_payload(res.request),
+            plan_version=res.plan_version,
+            approved_count=res.approved_count,
+            available_seats=res.available_seats,
+        )
+
+    @app.patch(
+        "/slice/v1/organizer/meetups/{plan_id}/capacity",
+        response_model=ResizeCapacityResponse,
+        responses={
+            400: {"model": ErrorEnvelope},
+            401: {"model": ErrorEnvelope},
+            403: {"model": ErrorEnvelope},
+            404: {"model": ErrorEnvelope},
+            409: {"model": ErrorEnvelope},
+            412: {"model": ErrorEnvelope},
+            428: {"model": ErrorEnvelope},
+            503: {"model": ErrorEnvelope},
+        },
+    )
+    def resize_meetup_capacity(
+        plan_id: str,
+        payload: ResizeCapacityRequest,
+        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        svc: Annotated[MeetupParticipationService, Depends(_require_service)],
+        if_plan_version: Annotated[str | None, Header(alias="If-Plan-Version")] = None,
+    ) -> ResizeCapacityResponse:
+        expected_version = _parse_if_plan_version(if_plan_version)
+        try:
+            res = svc.resize_capacity(
+                plan_id=plan_id,
+                actor_id=actor.actor_id,
+                expected_version=expected_version,
+                new_capacity=payload.capacity,
+            )
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorEnvelope(code="invalid_input", message="Invalid request input.").model_dump(),
+            ) from None
+        if res.outcome not in (MutationOutcome.APPLIED, MutationOutcome.UNCHANGED):
+            raise _raise_for_mutation_failure(
+                res.outcome, res.reason, private_resource=False
+            )
+        assert (
+            res.capacity is not None
+            and res.plan_version is not None
+            and res.approved_count is not None
+            and res.available_seats is not None
+            and res.updated_at is not None
+        )
+        return ResizeCapacityResponse(
+            outcome=res.outcome.value,  # type: ignore[arg-type]
+            capacity=res.capacity,
+            plan_version=res.plan_version,
+            approved_count=res.approved_count,
+            available_seats=res.available_seats,
+            updated_at=res.updated_at,
+        )
+
+    @app.post(
+        "/slice/v1/organizer/meetups/{plan_id}/cancel",
+        response_model=CancelPlanResponse,
+        responses={
+            400: {"model": ErrorEnvelope},
+            401: {"model": ErrorEnvelope},
+            403: {"model": ErrorEnvelope},
+            404: {"model": ErrorEnvelope},
+            409: {"model": ErrorEnvelope},
+            412: {"model": ErrorEnvelope},
+            428: {"model": ErrorEnvelope},
+            503: {"model": ErrorEnvelope},
+        },
+    )
+    def cancel_meetup(
+        plan_id: str,
+        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        svc: Annotated[MeetupParticipationService, Depends(_require_service)],
+        if_plan_version: Annotated[str | None, Header(alias="If-Plan-Version")] = None,
+    ) -> CancelPlanResponse:
+        expected_version = _parse_if_plan_version(if_plan_version)
+        try:
+            res = svc.cancel_plan(
+                plan_id=plan_id,
+                actor_id=actor.actor_id,
+                expected_version=expected_version,
+            )
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=ErrorEnvelope(code="invalid_input", message="Invalid request input.").model_dump(),
+            ) from None
+        if res.outcome is not MutationOutcome.APPLIED:
+            raise _raise_for_mutation_failure(
+                res.outcome, res.reason, private_resource=False
+            )
+        assert (
+            res.cancelled is not None
+            and res.cancelled_at is not None
+            and res.plan_version is not None
+            and res.updated_at is not None
+        )
+        return CancelPlanResponse(
+            outcome="applied",
+            cancelled=res.cancelled,
+            cancelled_at=res.cancelled_at,
+            plan_version=res.plan_version,
+            updated_at=res.updated_at,
+        )
+
+    if dev_fixture_router is not None:
+        app.include_router(dev_fixture_router)
+
+    return app
