@@ -1,18 +1,38 @@
 {
-  "server_mode": "DEV_ONLY_IN_MEMORY",
-  "apk_sha256": "828fcec699807df7b41df8f9032e11fcd391cd157ad9daa627f9787f45d5bb2d",
+  "final_head": "b49982f4ec51fbe986c77eda61cb270ea9c20bef",
+  "executable_source": "50bece62aa27c3311ab313b02332bf1afbc7df70",
+  "server_mode": "POSTGRES",
+  "postgres_version": "PostgreSQL 17.4 on x86_64-windows, compiled by msvc-19.42.34436, 64-bit",
+  "apk_sha256": "6be0d747f75f704d5002429d2d3fdb38f23009c12942819e7448d6dc1f92d23f",
   "install_mode": "verified_fresh_install",
+  "install_provenance": [
+    "versionCode=1 minSdk=26 targetSdk=36",
+    "lastUpdateTime=2026-11-29 12:23:08",
+    "firstInstallTime=2026-11-27 12:01:41"
+  ],
   "emulator_serial": "emulator-5554",
+  "device_config": {
+    "serial": "emulator-5554",
+    "model": "sdk_gphone64_x86_64",
+    "manufacturer": "Google",
+    "android_release": "13",
+    "sdk": "33",
+    "abi": "x86_64",
+    "density": "Physical density: 420",
+    "size": "Physical size: 1080x2400"
+  },
   "checks": {
     "discovery_and_clean_ui": "passed",
-    "express_interest_persisted": "passed",
-    "restart_reload_pending": "passed",
-    "organizer_http_approve": "passed",
+    "express_interest_persisted_postgres": "passed",
+    "organizer_http_approve_postgres": "passed",
     "pre_confirm_dismiss_no_send": "passed",
     "withdraw_dialog_200pct_non_overlapping": "passed",
-    "restart_reload_withdrawn": "passed",
-    "unknown_result_check_latest_status": "passed",
-    "unresolved_guard_survives_restart": "passed",
-    "talkback_service_bound": "passed (service active; traversal/spoken output unverified)"
+    "restart_reload_withdrawn_postgres": "passed",
+    "uncertain_withdraw_restart_pending_keeps_guard": "passed",
+    "backend_restart_same_postgres_preserves_state": "passed",
+    "lost_ack_commit_reloads_withdrawn_postgres": "passed",
+    "talkback_service_bound_and_tts_connected": "passed",
+    "talkback_modal_window_isolated": "passed (AccessibilityWindowInfo exposes modal window id=290 only; background Activity excluded)",
+    "talkback_traversal_focus_return_and_speech": "unverified (touch_exploration_enabled=0, Accessibility Focused Window Id=-1)"
   }
 }
