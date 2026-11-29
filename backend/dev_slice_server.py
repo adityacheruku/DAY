@@ -63,6 +63,7 @@ class _DevMemoryState:
         self.plans: dict[str, StoredPlan] = {}
         self.requests: dict[str, StoredRequest] = {}
         self.fail_next_withdraw_commit_uncertain = False
+        self.fail_next_persist_commit = True
 
     def reset_fixtures(self) -> None:
         now = datetime.now(timezone.utc)
@@ -70,6 +71,7 @@ class _DevMemoryState:
             self.plans.clear()
             self.requests.clear()
             self.fail_next_withdraw_commit_uncertain = False
+            self.fail_next_persist_commit = True
             self.plans["the-glass-comet"] = StoredPlan(
                 plan_id="the-glass-comet",
                 organizer_id="org-mira-1",
@@ -190,11 +192,16 @@ class _DevMemoryWriteTx:
     def commit(self) -> None:
         from day_backend.application.ports import CommitUncertainError
 
+        if self._wrote and self._state.fail_next_withdraw_commit_uncertain:
+            persist = self._state.fail_next_persist_commit
+            self._state.fail_next_withdraw_commit_uncertain = False
+            self._state.fail_next_persist_commit = True
+            if persist:
+                self._state.plans = self._plans
+                self._state.requests = self._requests
+            raise CommitUncertainError("Simulated lost commit acknowledgment")
         self._state.plans = self._plans
         self._state.requests = self._requests
-        if self._wrote and self._state.fail_next_withdraw_commit_uncertain:
-            self._state.fail_next_withdraw_commit_uncertain = False
-            raise CommitUncertainError("Simulated lost commit acknowledgment")
 
 
 class _DevMemoryReadTx:
@@ -303,10 +310,11 @@ def _build_dev_app(*, dsn: str | None, in_memory: bool, session_file: Path | Non
             return {"mode": "DEV_ONLY_IN_MEMORY", "status": "reset"}
 
         @dev_router.post("/fixtures/fail-next-commit-uncertain")
-        def fail_next_commit_uncertain() -> dict[str, str]:
+        def fail_next_commit_uncertain(persist: bool = True) -> dict[str, str]:
             with mem_state.lock:
                 mem_state.fail_next_withdraw_commit_uncertain = True
-            return {"status": "armed"}
+                mem_state.fail_next_persist_commit = persist
+            return {"status": "armed", "persist": str(persist).lower()}
     else:
         assert dsn is not None
         import psycopg

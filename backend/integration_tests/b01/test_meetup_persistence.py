@@ -250,6 +250,35 @@ def test_uncertain_commit_and_bounded_lock_wait_sanitize_secrets(
     assert uncertain_version == 2
     assert uncertain_rows == [("guest-uncertain", "pending")]
 
+    # SQLSTATE 40003 (statement_completion_unknown) at COMMIT preserves UNKNOWN/COMMIT_UNCERTAIN.
+    class _StatementCompletionUnknownConn(_CommitFailingConnection):
+        def transaction(self):
+            inner_tx = self._inner.transaction()
+
+            class _TxWrapper:
+                def __enter__(self_tx):
+                    inner_tx.__enter__()
+                    return self_tx
+
+                def __exit__(self_tx, exc_type, exc, tb):
+                    inner_tx.__exit__(exc_type, exc, tb)
+                    if exc_type is None:
+
+                        class _Sql40003Error(RuntimeError):
+                            sqlstate = "40003"
+
+                        raise _Sql40003Error("statement completion unknown after commit")
+                    return False
+
+            return _TxWrapper()
+
+    svc_40003 = MeetupParticipationService(
+        PostgresMeetupUnitOfWork(lambda: _StatementCompletionUnknownConn(migrated_postgres.connect()))
+    )
+    res_40003 = svc_40003.create_interest(plan_id=plan_id, actor_id="guest-40003")
+    assert res_40003.outcome is MutationOutcome.UNKNOWN
+    assert res_40003.reason is MutationReason.COMMIT_UNCERTAIN
+
     # Server-confirmed deferred rejection at COMMIT (SQLSTATE 40001) returns CONTENTION, not UNKNOWN,
     # and fresh readback proves clean rollback.
     rollback_plan_id = _seed_plan(migrated_postgres, capacity=2)

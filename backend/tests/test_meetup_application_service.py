@@ -615,7 +615,7 @@ def test_postgres_uow_sql_order_and_secret_sanitization(
     assert res_23505.reason is MutationReason.ALREADY_EXISTS
     assert conn_23505.closed is True
 
-    # Class-08 connection failure at COMMIT leaves outcome uncertain (UNKNOWN)
+    # Class-08 connection failure and 40003 statement_completion_unknown at COMMIT leave outcome uncertain (UNKNOWN)
     conn_08006 = _FakePgConnection(
         commit_error=_FakeSqlError("connection broken during commit", sqlstate="08006")
     )
@@ -627,6 +627,31 @@ def test_postgres_uow_sql_order_and_secret_sanitization(
     assert res_08006.outcome is MutationOutcome.UNKNOWN
     assert res_08006.reason is MutationReason.COMMIT_UNCERTAIN
     assert conn_08006.closed is True
+
+    conn_40003 = _FakePgConnection(
+        commit_error=_FakeSqlError("statement completion unknown", sqlstate="40003")
+    )
+    conn_40003.plan_row = sample_plan_row
+    res_40003 = MeetupParticipationService(
+        PostgresMeetupUnitOfWork(lambda: conn_40003, lock_timeout_ms=250),
+        id_generator=lambda: "req-sql-40003",
+    ).create_interest(plan_id="plan-1", actor_id="guest-1")
+    assert res_40003.outcome is MutationOutcome.UNKNOWN
+    assert res_40003.reason is MutationReason.COMMIT_UNCERTAIN
+    assert conn_40003.closed is True
+
+    # Deterministic deadlock 40P01 during COMMIT guarantees rollback, NOT UNKNOWN
+    conn_40p01 = _FakePgConnection(
+        commit_error=_FakeSqlError("deadlock detected at commit", sqlstate="40P01")
+    )
+    conn_40p01.plan_row = sample_plan_row
+    res_40p01 = MeetupParticipationService(
+        PostgresMeetupUnitOfWork(lambda: conn_40p01, lock_timeout_ms=250),
+        id_generator=lambda: "req-sql-40p01",
+    ).create_interest(plan_id="plan-1", actor_id="guest-1")
+    assert res_40p01.outcome is MutationOutcome.CONTENTION
+    assert res_40p01.reason is MutationReason.DATABASE_CONTENTION
+    assert conn_40p01.closed is True
 
     # Read-only exit (zero writes performed) failing at commit closes cleanly as CONTENTION/PERSISTENCE_UNAVAILABLE
     conn_ro = _FakePgConnection(commit_error=_FakeSqlError("drop on close", sqlstate=None))

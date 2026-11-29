@@ -382,34 +382,217 @@ def test_connected_transport_end_to_end_and_error_mappings() -> None:
         assert cont.json()["code"] == "lock_timeout"
 
 
+def test_strict_capacity_and_bounded_version_header_reject_without_mutation() -> None:
+    st = _MemState()
+    st.plans["plan-1"] = replace(st.plans["plan-1"], capacity=2)
+    svc = MeetupParticipationService(_UoW(st))
+    app = create_slice_app(service=svc, access_boundary=_TestAuthBoundary(_actors()))
+    with TestClient(app) as client:
+        before = st.plans["plan-1"]
+        for bad_payload in (
+            {"capacity": True},
+            {"capacity": False},
+            {"capacity": "4"},
+            {"capacity": 4.0},
+        ):
+            resp = client.patch(
+                "/slice/v1/organizer/meetups/plan-1/capacity",
+                json=bad_payload,
+                headers={"Authorization": "Bearer tok-org", "If-Plan-Version": "1"},
+            )
+            assert resp.status_code == 422, f"{bad_payload!r} returned {resp.status_code}"
+            assert resp.json()["code"] == "validation_error"
+            assert st.plans["plan-1"] == before
+
+        for bad_version in ("0", "-1", "+1", "abc", "9" * 4301, "99999999999"):
+            resize_resp = client.patch(
+                "/slice/v1/organizer/meetups/plan-1/capacity",
+                json={"capacity": 4},
+                headers={"Authorization": "Bearer tok-org", "If-Plan-Version": bad_version},
+            )
+            assert resize_resp.status_code == 400
+            assert resize_resp.json()["code"] == "invalid_plan_version"
+            assert st.plans["plan-1"] == before
+
+            cancel_resp = client.post(
+                "/slice/v1/organizer/meetups/plan-1/cancel",
+                headers={"Authorization": "Bearer tok-org", "If-Plan-Version": bad_version},
+            )
+            assert cancel_resp.status_code == 400
+            assert cancel_resp.json()["code"] == "invalid_plan_version"
+            assert st.plans["plan-1"] == before
+
+
+def _parse_scalar(raw: str) -> object:
+    if raw == "{}":
+        return {}
+    if raw == "[]":
+        return []
+    if raw == "true":
+        return True
+    if raw == "false":
+        return False
+    if raw == "null":
+        return None
+    if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'":
+        return raw[1:-1].replace("''", "'")
+    if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+        return raw[1:-1]
+    if re.fullmatch(r"-?[0-9]+", raw):
+        return int(raw)
+    if re.fullmatch(r"-?[0-9]+\.[0-9]+", raw):
+        return float(raw)
+    return raw
+
+
+def _split_yaml_key_val(text: str) -> tuple[str, str | None]:
+    in_sq = False
+    in_dq = False
+    for idx, ch in enumerate(text):
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+        elif ch == '"' and not in_sq:
+            in_dq = not in_dq
+        elif ch == ":" and not in_sq and not in_dq:
+            if idx + 1 == len(text):
+                return str(_parse_scalar(text[:idx].strip())), None
+            if text[idx + 1] == " ":
+                return str(_parse_scalar(text[:idx].strip())), text[idx + 2 :].strip()
+    raise ValueError(f"Expected YAML key:value pair, got: {text!r}")
+
+
+def _parse_block_yaml(text: str) -> dict[str, object]:
+    lines: list[tuple[int, str]] = []
+    for raw_line in text.splitlines():
+        if not raw_line.strip() or raw_line.lstrip().startswith("#"):
+            continue
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        lines.append((indent, raw_line.strip()))
+
+    def parse_list(idx: int, indent: int) -> tuple[list[object], int]:
+        out: list[object] = []
+        while idx < len(lines) and lines[idx][0] == indent and lines[idx][1].startswith("-"):
+            rest = lines[idx][1][1:].strip()
+            if not rest:
+                idx += 1
+                item, idx = parse_node(idx, lines[idx][0])
+                out.append(item)
+            else:
+                try:
+                    k, v = _split_yaml_key_val(rest)
+                except ValueError:
+                    out.append(_parse_scalar(rest))
+                    idx += 1
+                else:
+                    entry: dict[str, object] = {}
+                    item_indent = indent + 2
+                    if v is None:
+                        idx += 1
+                        if idx < len(lines) and lines[idx][0] > item_indent:
+                            sub, idx = parse_node(idx, lines[idx][0])
+                            entry[k] = sub
+                        else:
+                            entry[k] = {}
+                    else:
+                        entry[k] = _parse_scalar(v)
+                        idx += 1
+                    while idx < len(lines) and lines[idx][0] == item_indent and not lines[idx][1].startswith("-"):
+                        nk, nv = _split_yaml_key_val(lines[idx][1])
+                        if nv is None:
+                            idx += 1
+                            if idx < len(lines) and (
+                                lines[idx][0] > item_indent
+                                or (lines[idx][0] == item_indent and lines[idx][1].startswith("-"))
+                            ):
+                                sub_val, idx = parse_node(idx, lines[idx][0])
+                                entry[nk] = sub_val
+                            else:
+                                entry[nk] = {}
+                        else:
+                            entry[nk] = _parse_scalar(nv)
+                            idx += 1
+                    out.append(entry)
+        return out, idx
+
+    def parse_dict(idx: int, indent: int) -> tuple[dict[str, object], int]:
+        out: dict[str, object] = {}
+        while idx < len(lines) and lines[idx][0] == indent and not lines[idx][1].startswith("-"):
+            k, v = _split_yaml_key_val(lines[idx][1])
+            if k in out:
+                raise ValueError(f"Duplicate mapping key: {k!r}")
+            if v is None:
+                idx += 1
+                if idx < len(lines) and (
+                    lines[idx][0] > indent
+                    or (lines[idx][0] == indent and lines[idx][1].startswith("-"))
+                ):
+                    sub_val, idx = parse_node(idx, lines[idx][0])
+                    out[k] = sub_val
+                else:
+                    out[k] = {}
+            else:
+                out[k] = _parse_scalar(v)
+                idx += 1
+        return out, idx
+
+    def parse_node(idx: int, indent: int) -> tuple[object, int]:
+        if lines[idx][1].startswith("-"):
+            return parse_list(idx, indent)
+        return parse_dict(idx, indent)
+
+    parsed, final_idx = parse_node(0, lines[0][0])
+    assert final_idx == len(lines)
+    assert isinstance(parsed, dict)
+    return parsed
+
+
+def _resolve_pointer(doc: dict[str, object], ref: str) -> object:
+    assert ref.startswith("#/"), f"Non-local $ref: {ref}"
+    cur: object = doc
+    for part in ref[2:].split("/"):
+        key = part.replace("~1", "/").replace("~0", "~")
+        assert isinstance(cur, dict) and key in cur, f"Broken $ref: {ref}"
+        cur = cur[key]
+    return cur
+
+
 def test_implemented_routes_match_slice_contract_document() -> None:
     app = create_slice_app()
-    schema = app.openapi()
+    expected_openapi = app.openapi()
     spec_text = (ROOT / "docs/api/b01-connected-slice-openapi.yaml").read_text(encoding="utf-8")
+    doc = _parse_block_yaml(spec_text)
 
-    # Parse path -> HTTP methods declared in docs/api/b01-connected-slice-openapi.yaml.
-    contract_paths: dict[str, set[str]] = {}
-    current_path: str | None = None
-    in_paths = False
-    for line in spec_text.splitlines():
-        if line == "paths:":
-            in_paths = True
-            continue
-        if in_paths and re.match(r"^[a-zA-Z]", line):
-            break
-        if not in_paths:
-            continue
-        m_path = re.match(r"^  (/[^:]+):\s*$", line)
-        if m_path:
-            current_path = m_path.group(1)
-            contract_paths[current_path] = set()
-            continue
-        m_method = re.match(r"^    (get|post|patch|put|delete):\s*$", line)
-        if m_method and current_path is not None:
-            contract_paths[current_path].add(m_method.group(1))
+    assert doc == expected_openapi
+    assert doc["openapi"] == "3.1.0"
 
-    implemented = {
-        path: set(ops.keys()) & {"get", "post", "patch", "put", "delete"}
-        for path, ops in schema["paths"].items()
-    }
-    assert implemented == contract_paths
+    components = doc["components"]
+    assert isinstance(components, dict)
+    security_schemes = components["securitySchemes"]
+    assert isinstance(security_schemes, dict) and "BearerAuth" in security_schemes
+
+    paths = doc["paths"]
+    assert isinstance(paths, dict)
+    param_count = 0
+    for path, ops in paths.items():
+        assert isinstance(ops, dict)
+        for method, op in ops.items():
+            assert isinstance(op, dict)
+            if path.startswith("/slice/v1/"):
+                assert op.get("security") == [{"BearerAuth": []}], (path, method)
+            for param in op.get("parameters", []):
+                assert isinstance(param, dict)
+                param_count += 1
+                assert "schema" in param or "content" in param, (path, method, param)
+            if path.endswith("/capacity") and method == "patch":
+                header_names = {p["name"] for p in op["parameters"] if p["in"] == "header"}
+                assert "If-Plan-Version" in header_names
+                req_schema = op["requestBody"]["content"]["application/json"]["schema"]
+                assert req_schema["$ref"] == "#/components/schemas/ResizeCapacityRequest"
+            if path.endswith("/cancel") and method == "post":
+                header_names = {p["name"] for p in op["parameters"] if p["in"] == "header"}
+                assert "If-Plan-Version" in header_names
+            for status_code, resp in op["responses"].items():
+                schema_obj = resp["content"]["application/json"]["schema"]
+                if "$ref" in schema_obj:
+                    _resolve_pointer(doc, schema_obj["$ref"])
+    assert param_count == 14

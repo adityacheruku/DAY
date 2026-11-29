@@ -5,7 +5,13 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
+
+
+class HealthResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["ok"]
 
 
 class ErrorEnvelope(BaseModel):
@@ -124,7 +130,7 @@ class OrganizerRequestsResponse(BaseModel):
 class ResizeCapacityRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    capacity: int = Field(ge=1, le=10)
+    capacity: StrictInt = Field(ge=1, le=10)
 
 
 class ResizeCapacityResponse(BaseModel):

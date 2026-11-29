@@ -7,9 +7,10 @@ and frozen ``docs/api/openapi.yaml`` untouched.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, status
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path, Security, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from day_backend.application.models import (
     MeetupSummaryView,
@@ -34,6 +35,7 @@ from day_backend.transport.schemas import (
     AccessStatusResponse,
     CancelPlanResponse,
     ErrorEnvelope,
+    HealthResponse,
     MeetupDetailResponse,
     MeetupListResponse,
     MeetupSummaryPayload,
@@ -102,6 +104,10 @@ def _to_meetup_payload(
     )
 
 
+_MAX_PLAN_VERSION_DIGITS = 10
+_MAX_PLAN_VERSION_INT32 = 2_147_483_647
+
+
 def _parse_if_plan_version(raw: str | None) -> int:
     if raw is None or not raw.strip():
         raise HTTPException(
@@ -112,7 +118,11 @@ def _parse_if_plan_version(raw: str | None) -> int:
             ).model_dump(),
         )
     text = raw.strip()
-    if not text.isdigit() or int(text) < 1:
+    if (
+        not text.isascii()
+        or not text.isdigit()
+        or len(text) > _MAX_PLAN_VERSION_DIGITS
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=ErrorEnvelope(
@@ -120,7 +130,16 @@ def _parse_if_plan_version(raw: str | None) -> int:
                 message="If-Plan-Version must be a positive integer.",
             ).model_dump(),
         )
-    return int(text)
+    value = int(text)
+    if value < 1 or value > _MAX_PLAN_VERSION_INT32:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=ErrorEnvelope(
+                code="invalid_plan_version",
+                message="If-Plan-Version must be a positive integer.",
+            ).model_dump(),
+        )
+    return value
 
 
 def _raise_for_mutation_failure(
@@ -203,6 +222,11 @@ def create_slice_app(
     app = FastAPI(
         title="Day Connected Slice API",
         version="0.1.0",
+        description=(
+            "Explicit connected vertical slice contract over accepted B01 meetup "
+            "persistence and application services. Separate from frozen historical "
+            "docs/api/openapi.yaml."
+        ),
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -228,8 +252,15 @@ def create_slice_app(
             message="Submitted payload failed validation.",
         )
 
+    _bearer_scheme = HTTPBearer(
+        auto_error=False,
+        scheme_name="BearerAuth",
+        description="Opaque Bearer token verified by the configured access boundary.",
+    )
+
     def _authenticate_actor(
-        authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+        _credentials: Annotated[HTTPAuthorizationCredentials | None, Security(_bearer_scheme)] = None,
+        authorization: Annotated[str | None, Header(alias="Authorization", include_in_schema=False)] = None,
     ) -> AuthenticatedActor:
         try:
             return boundary.authenticate(authorization)
@@ -277,9 +308,9 @@ def create_slice_app(
             )
         return service
 
-    @app.get("/healthz")
-    def healthz() -> dict[str, str]:
-        return {"status": "ok"}
+    @app.get("/healthz", response_model=HealthResponse)
+    def healthz() -> HealthResponse:
+        return HealthResponse(status="ok")
 
     @app.get(
         "/slice/v1/me/access",
@@ -637,16 +668,23 @@ def create_slice_app(
             404: {"model": ErrorEnvelope},
             409: {"model": ErrorEnvelope},
             412: {"model": ErrorEnvelope},
+            422: {"model": ErrorEnvelope},
             428: {"model": ErrorEnvelope},
             503: {"model": ErrorEnvelope},
         },
     )
     def resize_meetup_capacity(
-        plan_id: str,
+        plan_id: Annotated[str, Path(description="Meetup plan identifier.")],
         payload: ResizeCapacityRequest,
         actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
         svc: Annotated[MeetupParticipationService, Depends(_require_service)],
-        if_plan_version: Annotated[str | None, Header(alias="If-Plan-Version")] = None,
+        if_plan_version: Annotated[
+            str | None,
+            Header(
+                alias="If-Plan-Version",
+                description="Expected current meetup plan version (positive integer).",
+            ),
+        ] = None,
     ) -> ResizeCapacityResponse:
         expected_version = _parse_if_plan_version(if_plan_version)
         try:
@@ -696,10 +734,16 @@ def create_slice_app(
         },
     )
     def cancel_meetup(
-        plan_id: str,
+        plan_id: Annotated[str, Path(description="Meetup plan identifier.")],
         actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
         svc: Annotated[MeetupParticipationService, Depends(_require_service)],
-        if_plan_version: Annotated[str | None, Header(alias="If-Plan-Version")] = None,
+        if_plan_version: Annotated[
+            str | None,
+            Header(
+                alias="If-Plan-Version",
+                description="Expected current meetup plan version (positive integer).",
+            ),
+        ] = None,
     ) -> CancelPlanResponse:
         expected_version = _parse_if_plan_version(if_plan_version)
         try:
@@ -733,5 +777,36 @@ def create_slice_app(
 
     if dev_fixture_router is not None:
         app.include_router(dev_fixture_router)
+
+    default_openapi = app.openapi
+
+    def _slice_openapi() -> dict[str, object]:
+        if app.openapi_schema is not None:
+            return app.openapi_schema
+        schema = default_openapi()
+        schemas = schema.get("components", {}).get("schemas", {})
+        for ops in schema.get("paths", {}).values():
+            if not isinstance(ops, dict):
+                continue
+            for op in ops.values():
+                if not isinstance(op, dict):
+                    continue
+                resps = op.get("responses", {})
+                if isinstance(resps, dict) and "422" in resps:
+                    resps["422"] = {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {"$ref": "#/components/schemas/ErrorEnvelope"}
+                            }
+                        },
+                    }
+        if isinstance(schemas, dict):
+            schemas.pop("HTTPValidationError", None)
+            schemas.pop("ValidationError", None)
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = _slice_openapi  # type: ignore[method-assign]
 
     return app

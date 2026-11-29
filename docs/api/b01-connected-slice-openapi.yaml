@@ -1,247 +1,1149 @@
 openapi: 3.1.0
 info:
   title: Day Connected Slice API
-  version: "0.1.0"
-  description: >
-    Explicit connected vertical slice contract over accepted B01 meetup persistence
-    and application services. Separate from frozen historical docs/api/openapi.yaml.
+  description: Explicit connected vertical slice contract over accepted B01 meetup persistence and application services. Separate from frozen historical docs/api/openapi.yaml.
+  version: 0.1.0
 paths:
   /healthz:
     get:
-      operationId: healthz
+      summary: Healthz
+      operationId: healthz_healthz_get
       responses:
-        "200":
-          description: Operational health probe
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
   /slice/v1/me/access:
     get:
-      operationId: getMyAccessStatus
+      summary: Get My Access Status
+      operationId: get_my_access_status_slice_v1_me_access_get
       responses:
-        "200":
-          description: Authenticated caller access status and retry/appeal flags
-        "401":
-          description: Missing or invalid bearer authentication
-        "503":
-          description: Authentication boundary unconfigured (fail-closed)
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccessStatusResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
   /slice/v1/meetups:
     get:
-      operationId: listFixtureMeetups
+      summary: List Fixture Meetups
+      operationId: list_fixture_meetups_slice_v1_meetups_get
       responses:
-        "200":
-          description: Fictional fixture meetup summaries paired only with own requests
-        "401":
-          description: Missing or invalid bearer authentication
-        "403":
-          description: Incomplete onboarding or unresolved verification uncertainty
-        "503":
-          description: Fail-closed auth or service contention
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeetupListResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
   /slice/v1/meetups/{plan_id}:
     get:
-      operationId: getFixtureMeetupDetail
+      summary: Get Fixture Meetup Detail
+      operationId: get_fixture_meetup_detail_slice_v1_meetups__plan_id__get
+      security:
+      - BearerAuth: []
       parameters:
-        - name: plan_id
-          in: path
-          required: true
+      - name: plan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Plan Id
       responses:
-        "200":
-          description: Fictional fixture meetup detail and own request status
-        "400":
-          description: Invalid identifier
-        "401":
-          description: Missing or invalid bearer authentication
-        "403":
-          description: Incomplete onboarding or unresolved verification uncertainty
-        "404":
-          description: Meetup not found
-        "503":
-          description: Fail-closed auth or service contention
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeetupDetailResponse'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Not Found
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /slice/v1/meetups/{plan_id}/my-request:
     get:
-      operationId: getMyRequestStatus
+      summary: Get My Request Status
+      operationId: get_my_request_status_slice_v1_meetups__plan_id__my_request_get
+      security:
+      - BearerAuth: []
       parameters:
-        - name: plan_id
-          in: path
-          required: true
+      - name: plan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Plan Id
       responses:
-        "200":
-          description: Authoritative requester-own status for Check latest status
-        "400":
-          description: Invalid identifier
-        "401":
-          description: Missing or invalid bearer authentication
-        "403":
-          description: Incomplete onboarding or unresolved verification uncertainty
-        "404":
-          description: Meetup inaccessible or not found
-        "503":
-          description: Fail-closed auth or service contention
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyRequestStatusResponse'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Not Found
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /slice/v1/meetups/{plan_id}/interest:
     post:
-      operationId: expressInterest
+      summary: Express Interest
+      operationId: express_interest_slice_v1_meetups__plan_id__interest_post
+      security:
+      - BearerAuth: []
       parameters:
-        - name: plan_id
-          in: path
-          required: true
+      - name: plan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Plan Id
       responses:
-        "201":
-          description: Pending request created
-        "400":
-          description: Invalid identifier
-        "401":
-          description: Missing or invalid bearer authentication
-        "403":
-          description: Incomplete onboarding, uncertainty, or organizer self-request
-        "404":
-          description: Meetup not found
-        "409":
-          description: Already exists, closed, or full
-        "503":
-          description: Fail-closed auth, contention, or uncertain commit
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestMutationResponse'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Conflict
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /slice/v1/meetups/{plan_id}/requests/{request_id}/withdraw:
     post:
-      operationId: withdrawOwnRequest
+      summary: Withdraw Own Request
+      operationId: withdraw_own_request_slice_v1_meetups__plan_id__requests__request_id__withdraw_post
+      security:
+      - BearerAuth: []
       parameters:
-        - name: plan_id
-          in: path
-          required: true
-        - name: request_id
-          in: path
-          required: true
+      - name: plan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Plan Id
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Request Id
       responses:
-        "200":
-          description: Withdrawal applied or idempotent current-state replay
-        "400":
-          description: Invalid identifier
-        "401":
-          description: Missing or invalid bearer authentication
-        "403":
-          description: Incomplete onboarding or unresolved verification uncertainty
-        "404":
-          description: Meetup or request not accessible
-        "409":
-          description: Plan closed or invalid transition
-        "503":
-          description: Fail-closed auth, contention, or commit_uncertain
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestMutationResponse'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Conflict
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /slice/v1/organizer/meetups/{plan_id}/requests:
     get:
-      operationId: listOrganizerRequests
+      summary: List Organizer Requests
+      operationId: list_organizer_requests_slice_v1_organizer_meetups__plan_id__requests_get
+      security:
+      - BearerAuth: []
       parameters:
-        - name: plan_id
-          in: path
-          required: true
+      - name: plan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Plan Id
       responses:
-        "200":
-          description: Organizer-scoped request review list
-        "400":
-          description: Invalid identifier
-        "401":
-          description: Missing or invalid bearer authentication
-        "403":
-          description: Incomplete onboarding or unresolved verification uncertainty
-        "404":
-          description: Plan not found or caller is not the organizer
-        "503":
-          description: Fail-closed auth or service contention
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizerRequestsResponse'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Not Found
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /slice/v1/organizer/meetups/{plan_id}/requests/{request_id}/approve:
     post:
-      operationId: approveRequest
+      summary: Approve Request
+      operationId: approve_request_slice_v1_organizer_meetups__plan_id__requests__request_id__approve_post
+      security:
+      - BearerAuth: []
       parameters:
-        - name: plan_id
-          in: path
-          required: true
-        - name: request_id
-          in: path
-          required: true
+      - name: plan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Plan Id
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Request Id
       responses:
-        "200":
-          description: Approval applied or idempotent current-state replay
-        "400":
-          description: Invalid identifier
-        "401":
-          description: Missing or invalid bearer authentication
-        "403":
-          description: Incomplete onboarding or unresolved verification uncertainty
-        "404":
-          description: Request not accessible to caller as organizer
-        "409":
-          description: Full, closed, or invalid transition
-        "503":
-          description: Fail-closed auth, contention, or uncertain commit
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestMutationResponse'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Conflict
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /slice/v1/organizer/meetups/{plan_id}/requests/{request_id}/decline:
     post:
-      operationId: declineRequest
+      summary: Decline Request
+      operationId: decline_request_slice_v1_organizer_meetups__plan_id__requests__request_id__decline_post
+      security:
+      - BearerAuth: []
       parameters:
-        - name: plan_id
-          in: path
-          required: true
-        - name: request_id
-          in: path
-          required: true
+      - name: plan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Plan Id
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Request Id
       responses:
-        "200":
-          description: Decline applied or idempotent current-state replay
-        "400":
-          description: Invalid identifier
-        "401":
-          description: Missing or invalid bearer authentication
-        "403":
-          description: Incomplete onboarding or unresolved verification uncertainty
-        "404":
-          description: Request not accessible to caller as organizer
-        "409":
-          description: Closed or invalid transition
-        "503":
-          description: Fail-closed auth, contention, or uncertain commit
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestMutationResponse'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Conflict
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
   /slice/v1/organizer/meetups/{plan_id}/capacity:
     patch:
-      operationId: resizeMeetupCapacity
+      summary: Resize Meetup Capacity
+      operationId: resize_meetup_capacity_slice_v1_organizer_meetups__plan_id__capacity_patch
+      security:
+      - BearerAuth: []
       parameters:
-        - name: plan_id
-          in: path
-          required: true
+      - name: plan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          description: Meetup plan identifier.
+          title: Plan Id
+        description: Meetup plan identifier.
+      - name: If-Plan-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Expected current meetup plan version (positive integer).
+          title: If-Plan-Version
+        description: Expected current meetup plan version (positive integer).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResizeCapacityRequest'
       responses:
-        "200":
-          description: Capacity updated or unchanged at current version
-        "400":
-          description: Invalid identifier or version header
-        "401":
-          description: Missing or invalid bearer authentication
-        "403":
-          description: Caller is not organizer or onboarding blocked
-        "404":
-          description: Meetup not found
-        "409":
-          description: Closed or below approved occupancy
-        "412":
-          description: Stale If-Plan-Version
-        "422":
-          description: Capacity outside 1..10
-        "428":
-          description: Missing If-Plan-Version header
-        "503":
-          description: Fail-closed auth, contention, or uncertain commit
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResizeCapacityResponse'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Conflict
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Precondition Failed
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '428':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Precondition Required
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
   /slice/v1/organizer/meetups/{plan_id}/cancel:
     post:
-      operationId: cancelMeetup
+      summary: Cancel Meetup
+      operationId: cancel_meetup_slice_v1_organizer_meetups__plan_id__cancel_post
+      security:
+      - BearerAuth: []
       parameters:
-        - name: plan_id
-          in: path
-          required: true
+      - name: plan_id
+        in: path
+        required: true
+        schema:
+          type: string
+          description: Meetup plan identifier.
+          title: Plan Id
+        description: Meetup plan identifier.
+      - name: If-Plan-Version
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Expected current meetup plan version (positive integer).
+          title: If-Plan-Version
+        description: Expected current meetup plan version (positive integer).
       responses:
-        "200":
-          description: Plan cancelled
-        "400":
-          description: Invalid identifier or version header
-        "401":
-          description: Missing or invalid bearer authentication
-        "403":
-          description: Caller is not organizer or onboarding blocked
-        "404":
-          description: Meetup not found
-        "409":
-          description: Already cancelled or past cutoff
-        "412":
-          description: Stale If-Plan-Version
-        "428":
-          description: Missing If-Plan-Version header
-        "503":
-          description: Fail-closed auth, contention, or uncertain commit
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelPlanResponse'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Conflict
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Precondition Failed
+        '428':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Precondition Required
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+components:
+  schemas:
+    AccessStatusResponse:
+      properties:
+        access_eligible:
+          type: boolean
+          title: Access Eligible
+        mobile_verified:
+          type: boolean
+          title: Mobile Verified
+        adult_declaration_accepted:
+          type: boolean
+          title: Adult Declaration Accepted
+        verification_state:
+          type: string
+          title: Verification State
+        correction_retry_supported:
+          type: boolean
+          title: Correction Retry Supported
+        appeal_supported:
+          type: boolean
+          title: Appeal Supported
+        display_name:
+          type: string
+          title: Display Name
+        declared_age:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Declared Age
+      additionalProperties: false
+      type: object
+      required:
+      - access_eligible
+      - mobile_verified
+      - adult_declaration_accepted
+      - verification_state
+      - correction_retry_supported
+      - appeal_supported
+      - display_name
+      - declared_age
+      title: AccessStatusResponse
+    CancelPlanResponse:
+      properties:
+        outcome:
+          type: string
+          const: applied
+          title: Outcome
+        cancelled:
+          type: boolean
+          title: Cancelled
+        cancelled_at:
+          type: string
+          format: date-time
+          title: Cancelled At
+        plan_version:
+          type: integer
+          title: Plan Version
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      additionalProperties: false
+      type: object
+      required:
+      - outcome
+      - cancelled
+      - cancelled_at
+      - plan_version
+      - updated_at
+      title: CancelPlanResponse
+    ErrorEnvelope:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+        retry_supported:
+          type: boolean
+          title: Retry Supported
+          default: false
+        appeal_supported:
+          type: boolean
+          title: Appeal Supported
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - code
+      - message
+      title: ErrorEnvelope
+    HealthResponse:
+      properties:
+        status:
+          type: string
+          const: ok
+          title: Status
+      additionalProperties: false
+      type: object
+      required:
+      - status
+      title: HealthResponse
+    MeetupDetailResponse:
+      properties:
+        meetup:
+          $ref: '#/components/schemas/MeetupSummaryPayload'
+      additionalProperties: false
+      type: object
+      required:
+      - meetup
+      title: MeetupDetailResponse
+    MeetupListResponse:
+      properties:
+        meetups:
+          items:
+            $ref: '#/components/schemas/MeetupSummaryPayload'
+          type: array
+          title: Meetups
+      additionalProperties: false
+      type: object
+      required:
+      - meetups
+      title: MeetupListResponse
+    MeetupSummaryPayload:
+      properties:
+        plan_id:
+          type: string
+          title: Plan Id
+        title:
+          type: string
+          title: Title
+        venue:
+          type: string
+          title: Venue
+        starts_at:
+          type: string
+          format: date-time
+          title: Starts At
+        theatre_timezone:
+          type: string
+          title: Theatre Timezone
+        capacity:
+          type: integer
+          title: Capacity
+        approved_count:
+          type: integer
+          title: Approved Count
+        available_seats:
+          type: integer
+          title: Available Seats
+        derived_status:
+          type: string
+          enum:
+          - upcoming
+          - past
+          - cancelled
+          title: Derived Status
+        organizer_name:
+          type: string
+          title: Organizer Name
+        organizer_age:
+          type: integer
+          title: Organizer Age
+        version:
+          type: integer
+          title: Version
+        my_request:
+          anyOf:
+          - $ref: '#/components/schemas/RequestRecordPayload'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - plan_id
+      - title
+      - venue
+      - starts_at
+      - theatre_timezone
+      - capacity
+      - approved_count
+      - available_seats
+      - derived_status
+      - organizer_name
+      - organizer_age
+      - version
+      title: MeetupSummaryPayload
+    MyRequestStatusResponse:
+      properties:
+        plan_id:
+          type: string
+          title: Plan Id
+        capacity:
+          type: integer
+          title: Capacity
+        approved_count:
+          type: integer
+          title: Approved Count
+        available_seats:
+          type: integer
+          title: Available Seats
+        derived_status:
+          type: string
+          enum:
+          - upcoming
+          - past
+          - cancelled
+          title: Derived Status
+        version:
+          type: integer
+          title: Version
+        request:
+          anyOf:
+          - $ref: '#/components/schemas/RequestRecordPayload'
+          - type: 'null'
+      additionalProperties: false
+      type: object
+      required:
+      - plan_id
+      - capacity
+      - approved_count
+      - available_seats
+      - derived_status
+      - version
+      - request
+      title: MyRequestStatusResponse
+    OrganizerRequestPayload:
+      properties:
+        request_id:
+          type: string
+          title: Request Id
+        plan_id:
+          type: string
+          title: Plan Id
+        requester_id:
+          type: string
+          title: Requester Id
+        requester_name:
+          type: string
+          title: Requester Name
+        requester_age:
+          type: integer
+          title: Requester Age
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - declined
+          - withdrawn
+          title: Status
+        decided_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Decided At
+        withdrawn_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Withdrawn At
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      additionalProperties: false
+      type: object
+      required:
+      - request_id
+      - plan_id
+      - requester_id
+      - requester_name
+      - requester_age
+      - status
+      - decided_at
+      - withdrawn_at
+      - created_at
+      - updated_at
+      title: OrganizerRequestPayload
+    OrganizerRequestsResponse:
+      properties:
+        plan_id:
+          type: string
+          title: Plan Id
+        capacity:
+          type: integer
+          title: Capacity
+        approved_count:
+          type: integer
+          title: Approved Count
+        available_seats:
+          type: integer
+          title: Available Seats
+        derived_status:
+          type: string
+          enum:
+          - upcoming
+          - past
+          - cancelled
+          title: Derived Status
+        version:
+          type: integer
+          title: Version
+        requests:
+          items:
+            $ref: '#/components/schemas/OrganizerRequestPayload'
+          type: array
+          title: Requests
+      additionalProperties: false
+      type: object
+      required:
+      - plan_id
+      - capacity
+      - approved_count
+      - available_seats
+      - derived_status
+      - version
+      - requests
+      title: OrganizerRequestsResponse
+    RequestMutationResponse:
+      properties:
+        outcome:
+          type: string
+          enum:
+          - applied
+          - unchanged
+          title: Outcome
+        request:
+          $ref: '#/components/schemas/RequestRecordPayload'
+        plan_version:
+          type: integer
+          title: Plan Version
+        approved_count:
+          type: integer
+          title: Approved Count
+        available_seats:
+          type: integer
+          title: Available Seats
+      additionalProperties: false
+      type: object
+      required:
+      - outcome
+      - request
+      - plan_version
+      - approved_count
+      - available_seats
+      title: RequestMutationResponse
+    RequestRecordPayload:
+      properties:
+        request_id:
+          type: string
+          title: Request Id
+        plan_id:
+          type: string
+          title: Plan Id
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - declined
+          - withdrawn
+          title: Status
+        decided_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Decided At
+        withdrawn_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Withdrawn At
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      additionalProperties: false
+      type: object
+      required:
+      - request_id
+      - plan_id
+      - status
+      - decided_at
+      - withdrawn_at
+      - created_at
+      - updated_at
+      title: RequestRecordPayload
+    ResizeCapacityRequest:
+      properties:
+        capacity:
+          type: integer
+          maximum: 10.0
+          minimum: 1.0
+          title: Capacity
+      additionalProperties: false
+      type: object
+      required:
+      - capacity
+      title: ResizeCapacityRequest
+    ResizeCapacityResponse:
+      properties:
+        outcome:
+          type: string
+          enum:
+          - applied
+          - unchanged
+          title: Outcome
+        capacity:
+          type: integer
+          title: Capacity
+        plan_version:
+          type: integer
+          title: Plan Version
+        approved_count:
+          type: integer
+          title: Approved Count
+        available_seats:
+          type: integer
+          title: Available Seats
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      additionalProperties: false
+      type: object
+      required:
+      - outcome
+      - capacity
+      - plan_version
+      - approved_count
+      - available_seats
+      - updated_at
+      title: ResizeCapacityResponse
+  securitySchemes:
+    BearerAuth:
+      type: http
+      description: Opaque Bearer token verified by the configured access boundary.
+      scheme: bearer

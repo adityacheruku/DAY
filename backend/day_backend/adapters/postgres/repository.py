@@ -120,8 +120,15 @@ def _row_to_request(row: tuple[Any, ...]) -> StoredRequest:
     )
 
 
-def _is_connection_sqlstate(sqlstate: str | None) -> bool:
-    return not sqlstate or sqlstate.startswith("08") or sqlstate in ("57P01", "57P02")
+_UNCERTAIN_COMMIT_SQLSTATES = ("40003", "57P01", "57P02")
+
+
+def _is_uncertain_commit_sqlstate(sqlstate: str | None) -> bool:
+    return (
+        not sqlstate
+        or sqlstate.startswith("08")
+        or sqlstate in _UNCERTAIN_COMMIT_SQLSTATES
+    )
 
 
 def _map_db_exception(exc: Exception, *, commit_stage: bool) -> PersistenceError:
@@ -132,9 +139,10 @@ def _map_db_exception(exc: Exception, *, commit_stage: bool) -> PersistenceError
         commit_stage,
         sqlstate or "none",
     )
-    # Only unacknowledged / class-08 connection failures at COMMIT leave outcome unknown;
-    # deterministic server SQLSTATE rejections during COMMIT guarantee rollback.
-    if commit_stage and _is_connection_sqlstate(sqlstate):
+    # Unacknowledged, class-08 connection failures, 40003 (statement_completion_unknown),
+    # and 57P01/57P02 server shutdowns at COMMIT leave outcome unknown;
+    # deterministic server SQLSTATE rejections (e.g. 40001, 40P01, 23505) guarantee rollback.
+    if commit_stage and _is_uncertain_commit_sqlstate(sqlstate):
         return CommitUncertainError("Transaction commit outcome is uncertain")
     if sqlstate == _SQLSTATE_UNIQUE_VIOLATION:
         return DuplicateRequestError("Duplicate lifetime request")
