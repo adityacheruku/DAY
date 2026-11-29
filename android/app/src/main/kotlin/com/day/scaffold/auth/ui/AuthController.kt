@@ -1,0 +1,823 @@
+package com.day.scaffold.auth.ui
+
+import androidx.compose.runtime.Immutable
+import com.day.scaffold.auth.domain.AccountStatus
+import com.day.scaffold.auth.domain.AuthFailure
+import com.day.scaffold.auth.domain.AuthRepository
+import com.day.scaffold.auth.domain.AuthResult
+import com.day.scaffold.auth.domain.AuthStage
+import com.day.scaffold.auth.domain.BackupMethod
+import com.day.scaffold.auth.domain.DobValidation
+import com.day.scaffold.auth.domain.GoogleSignInProvider
+import com.day.scaffold.auth.domain.GoogleSignInResult
+import com.day.scaffold.auth.domain.OtpPurpose
+import com.day.scaffold.auth.domain.SessionInfo
+import com.day.scaffold.auth.domain.SessionStore
+import com.day.scaffold.auth.domain.UnconfiguredGoogleSignInProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+@Immutable
+data class AuthUiState(
+    val stage: AuthStage = AuthStage.CHECKING_SESSION,
+    val isBusy: Boolean = false,
+    val errorMessage: String? = null,
+    val infoBanner: String? = null,
+
+    // Onboarding state (no DOB persisted locally)
+    val displayNameInput: String = "",
+    val dobInput: String = "",
+    val adultDeclarationAccepted: Boolean = false,
+
+    // Phone & OTP
+    val countryCodeInput: String = "+91",
+    val phoneNumberInput: String = "",
+    val activeE164Phone: String = "",
+    val otpCodeInput: String = "",
+    val otpPurpose: OtpPurpose = OtpPurpose.ONBOARDING_PHONE,
+    val resendCooldownSeconds: Int = 0,
+
+    // Backup & recovery codes
+    val generatedRecoveryCodes: List<String> = emptyList(),
+    val recoveryCodesAcknowledged: Boolean = false,
+    val expectedBackupMethod: BackupMethod? = null,
+    val recoveryCodeInput: String = "",
+
+    // Recovery flow
+    val recoveryMethodChoice: BackupMethod = BackupMethod.GOOGLE,
+    val recoveryOldPhoneInput: String = "",
+    val recoveryOtpRequested: Boolean = false,
+
+    // Authenticated account status
+    val accountStatus: AccountStatus? = null,
+    val sessions: List<SessionInfo> = emptyList(),
+    val dobCorrectionInput: String = "",
+    val dobCorrectionReasonInput: String = "",
+    val dobCorrectionSubmittedId: String? = null,
+)
+
+class AuthController(
+    private val repository: AuthRepository,
+    private val sessionStore: SessionStore,
+    private val scope: CoroutineScope,
+    private val googleSignInProvider: GoogleSignInProvider = UnconfiguredGoogleSignInProvider(),
+) {
+    private val _uiState = MutableStateFlow(AuthUiState())
+    val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
+    private var cooldownJob: Job? = null
+
+    fun bootstrap() {
+        val stored = sessionStore.currentSession()
+        if (stored == null || stored.baseUrl.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    stage = AuthStage.UNCONFIGURED,
+                    isBusy = false,
+                    errorMessage = "Authentication server is not configured for this build.",
+                )
+            }
+            return
+        }
+        if (stored.sessionToken.isBlank()) {
+            _uiState.update { it.copy(stage = AuthStage.WELCOME, isBusy = false, errorMessage = null) }
+            return
+        }
+
+        _uiState.update { it.copy(stage = AuthStage.CHECKING_SESSION, isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (val res = repository.getAccountStatus()) {
+                is AuthResult.Success -> applyServerAccountStatus(res.value)
+                is AuthResult.Failure -> {
+                    when (val err = res.error) {
+                        is AuthFailure.Unconfigured -> _uiState.update {
+                            it.copy(stage = AuthStage.UNCONFIGURED, isBusy = false, errorMessage = err.message)
+                        }
+                        is AuthFailure.Unauthorized -> {
+                            sessionStore.clearAuthCredentials()
+                            _uiState.update {
+                                it.copy(stage = AuthStage.WELCOME, isBusy = false, errorMessage = null)
+                            }
+                        }
+                        else -> _uiState.update {
+                            it.copy(
+                                stage = AuthStage.WELCOME,
+                                isBusy = false,
+                                errorMessage = failureMessage(err),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyServerAccountStatus(status: AccountStatus) {
+        val targetStage = when {
+            status.sessionScope == "recovery_restricted" -> AuthStage.RESTRICTED_RECOVERY
+            !status.mobileVerified -> AuthStage.PHONE_ENTRY
+            !status.backupEstablished -> AuthStage.BACKUP_SETUP
+            status.sessionScope == "new_device_pending_backup" || !status.backupVerified ->
+                AuthStage.NEW_DEVICE_BACKUP
+            status.accessEligible -> AuthStage.AUTHENTICATED_MEETUPS
+            else -> AuthStage.WELCOME
+        }
+        _uiState.update {
+            it.copy(
+                stage = targetStage,
+                isBusy = false,
+                errorMessage = null,
+                accountStatus = status,
+                expectedBackupMethod = status.backupMethod,
+            )
+        }
+    }
+
+    fun goToWelcome() {
+        _uiState.update { it.copy(stage = AuthStage.WELCOME, errorMessage = null, infoBanner = null) }
+    }
+
+    fun startCreateAccount() {
+        _uiState.update {
+            it.copy(
+                stage = AuthStage.DOB_DECLARATION,
+                errorMessage = null,
+                infoBanner = null,
+                otpCodeInput = "",
+                generatedRecoveryCodes = emptyList(),
+                recoveryCodesAcknowledged = false,
+            )
+        }
+    }
+
+    fun startSignIn() {
+        _uiState.update {
+            it.copy(
+                stage = AuthStage.SIGN_IN,
+                errorMessage = null,
+                infoBanner = null,
+                otpCodeInput = "",
+                recoveryCodeInput = "",
+            )
+        }
+    }
+
+    fun startAccountRecovery() {
+        _uiState.update {
+            it.copy(
+                stage = AuthStage.RESTRICTED_RECOVERY,
+                errorMessage = null,
+                infoBanner = null,
+                otpCodeInput = "",
+                recoveryCodeInput = "",
+                recoveryOtpRequested = false,
+            )
+        }
+    }
+
+    fun updateDisplayName(value: String) {
+        _uiState.update { it.copy(displayNameInput = value, errorMessage = null) }
+    }
+
+    fun updateDobInput(value: String) {
+        _uiState.update { it.copy(dobInput = value, errorMessage = null) }
+    }
+
+    fun updateAdultDeclaration(checked: Boolean) {
+        _uiState.update { it.copy(adultDeclarationAccepted = checked, errorMessage = null) }
+    }
+
+    fun updateCountryCode(value: String) {
+        _uiState.update { it.copy(countryCodeInput = value, errorMessage = null) }
+    }
+
+    fun updatePhoneNumber(value: String) {
+        _uiState.update { it.copy(phoneNumberInput = value, errorMessage = null) }
+    }
+
+    fun updateOtpCode(value: String) {
+        val digitsOnly = value.filter { it.isDigit() }.take(6)
+        _uiState.update { it.copy(otpCodeInput = digitsOnly, errorMessage = null) }
+    }
+
+    fun updateRecoveryCodeInput(value: String) {
+        _uiState.update { it.copy(recoveryCodeInput = value, errorMessage = null) }
+    }
+
+    fun updateRecoveryCodesAcknowledged(checked: Boolean) {
+        _uiState.update { it.copy(recoveryCodesAcknowledged = checked, errorMessage = null) }
+    }
+
+    fun selectRecoveryMethod(method: BackupMethod) {
+        _uiState.update { it.copy(recoveryMethodChoice = method, errorMessage = null) }
+    }
+
+    fun updateRecoveryOldPhone(value: String) {
+        _uiState.update { it.copy(recoveryOldPhoneInput = value, errorMessage = null) }
+    }
+
+    fun updateDobCorrectionInput(value: String) {
+        _uiState.update { it.copy(dobCorrectionInput = value, errorMessage = null) }
+    }
+
+    fun updateDobCorrectionReason(value: String) {
+        _uiState.update { it.copy(dobCorrectionReasonInput = value, errorMessage = null) }
+    }
+
+    fun submitDobAndDeclaration() {
+        val st = _uiState.value
+        val name = st.displayNameInput.trim()
+        if (name.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Enter your display name.") }
+            return
+        }
+        val dobError = DobValidation.validateLocalDob(st.dobInput)
+        if (dobError != null) {
+            _uiState.update { it.copy(errorMessage = dobError) }
+            return
+        }
+        if (!st.adultDeclarationAccepted) {
+            _uiState.update { it.copy(errorMessage = "Confirm that you are 18 or older to continue.") }
+            return
+        }
+
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (val res = repository.startOnboarding(name, st.dobInput.trim(), true)) {
+                is AuthResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            stage = AuthStage.PHONE_ENTRY,
+                            isBusy = false,
+                            errorMessage = null,
+                        )
+                    }
+                }
+                is AuthResult.Failure -> {
+                    _uiState.update { it.copy(isBusy = false, errorMessage = failureMessage(res.error)) }
+                }
+            }
+        }
+    }
+
+    private fun composeE164(country: String, number: String): String {
+        val cc = country.trim().let { if (it.startsWith("+")) it else "+$it" }
+        val digits = number.filter { it.isDigit() }
+        return "$cc$digits"
+    }
+
+    fun submitOnboardingPhone() {
+        val st = _uiState.value
+        val e164 = composeE164(st.countryCodeInput, st.phoneNumberInput)
+        if (e164.length < 8) {
+            _uiState.update { it.copy(errorMessage = "Enter a valid mobile number with country code.") }
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (val res = repository.requestOnboardingOtp(e164)) {
+                is AuthResult.Success -> {
+                    startCooldown(60)
+                    _uiState.update {
+                        it.copy(
+                            stage = AuthStage.OTP_ENTRY,
+                            otpPurpose = OtpPurpose.ONBOARDING_PHONE,
+                            activeE164Phone = e164,
+                            otpCodeInput = "",
+                            isBusy = false,
+                            infoBanner = "Enter the 6-digit code sent to $e164.",
+                        )
+                    }
+                }
+                is AuthResult.Failure -> {
+                    _uiState.update { it.copy(isBusy = false, errorMessage = failureMessage(res.error)) }
+                }
+            }
+        }
+    }
+
+    fun submitSigninPhone() {
+        val st = _uiState.value
+        val e164 = composeE164(st.countryCodeInput, st.phoneNumberInput)
+        if (e164.length < 8) {
+            _uiState.update { it.copy(errorMessage = "Enter a valid mobile number with country code.") }
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (val res = repository.requestSigninOtp(e164)) {
+                is AuthResult.Success -> {
+                    startCooldown(60)
+                    _uiState.update {
+                        it.copy(
+                            stage = AuthStage.OTP_ENTRY,
+                            otpPurpose = OtpPurpose.SIGN_IN,
+                            activeE164Phone = e164,
+                            otpCodeInput = "",
+                            isBusy = false,
+                            infoBanner = "Enter the 6-digit sign-in code sent to $e164.",
+                        )
+                    }
+                }
+                is AuthResult.Failure -> {
+                    _uiState.update { it.copy(isBusy = false, errorMessage = failureMessage(res.error)) }
+                }
+            }
+        }
+    }
+
+    fun resendOtp() {
+        val st = _uiState.value
+        if (st.resendCooldownSeconds > 0 || st.isBusy) return
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            val res = when (st.otpPurpose) {
+                OtpPurpose.ONBOARDING_PHONE -> repository.requestOnboardingOtp(st.activeE164Phone)
+                OtpPurpose.SIGN_IN -> repository.requestSigninOtp(st.activeE164Phone)
+                OtpPurpose.RECOVERY_PHONE_REPLACE -> repository.requestPhoneReplaceOtp(st.activeE164Phone)
+            }
+            when (res) {
+                is AuthResult.Success -> {
+                    startCooldown(60)
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            otpCodeInput = "",
+                            infoBanner = "A new verification code was sent.",
+                        )
+                    }
+                }
+                is AuthResult.Failure -> {
+                    _uiState.update { it.copy(isBusy = false, errorMessage = failureMessage(res.error)) }
+                }
+            }
+        }
+    }
+
+    fun submitOtpVerification() {
+        val st = _uiState.value
+        val code = st.otpCodeInput.trim()
+        if (code.length != 6) {
+            _uiState.update { it.copy(errorMessage = "Enter the 6-digit verification code.") }
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (st.otpPurpose) {
+                OtpPurpose.ONBOARDING_PHONE -> {
+                    when (val res = repository.verifyOnboardingOtp(st.activeE164Phone, code)) {
+                        is AuthResult.Success -> _uiState.update {
+                            it.copy(
+                                stage = AuthStage.BACKUP_SETUP,
+                                isBusy = false,
+                                errorMessage = null,
+                                infoBanner = null,
+                            )
+                        }
+                        is AuthResult.Failure -> _uiState.update {
+                            it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                        }
+                    }
+                }
+                OtpPurpose.SIGN_IN -> {
+                    when (val res = repository.verifySigninOtp(st.activeE164Phone, code)) {
+                        is AuthResult.Success -> {
+                            val nextStage = if (res.value.nextStep == "backup_setup") {
+                                AuthStage.BACKUP_SETUP
+                            } else {
+                                AuthStage.NEW_DEVICE_BACKUP
+                            }
+                            _uiState.update {
+                                it.copy(
+                                    stage = nextStage,
+                                    expectedBackupMethod = res.value.backupMethod,
+                                    isBusy = false,
+                                    errorMessage = null,
+                                    infoBanner = null,
+                                    recoveryCodeInput = "",
+                                )
+                            }
+                        }
+                        is AuthResult.Failure -> _uiState.update {
+                            it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                        }
+                    }
+                }
+                OtpPurpose.RECOVERY_PHONE_REPLACE -> Unit
+            }
+        }
+    }
+
+    fun chooseGoogleBackup() {
+        _uiState.update { it.copy(stage = AuthStage.GOOGLE_LINK, errorMessage = null, infoBanner = null) }
+    }
+
+    fun backToBackupSetup() {
+        _uiState.update { it.copy(stage = AuthStage.BACKUP_SETUP, errorMessage = null, infoBanner = null) }
+    }
+
+    fun chooseRecoveryCodesBackup() {
+        _uiState.update {
+            it.copy(
+                isBusy = true,
+                errorMessage = null,
+                generatedRecoveryCodes = emptyList(),
+                recoveryCodesAcknowledged = false,
+            )
+        }
+        scope.launch {
+            when (val res = repository.generateRecoveryCodes()) {
+                is AuthResult.Success -> _uiState.update {
+                    it.copy(
+                        stage = AuthStage.RECOVERY_CODE_SETUP,
+                        generatedRecoveryCodes = res.value.codes,
+                        recoveryCodesAcknowledged = false,
+                        isBusy = false,
+                    )
+                }
+                is AuthResult.Failure -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                }
+            }
+        }
+    }
+
+    fun linkGoogleBackupNow() {
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            val nonceRes = repository.issueNonce("link_google")
+            if (nonceRes is AuthResult.Failure) {
+                _uiState.update { it.copy(isBusy = false, errorMessage = failureMessage(nonceRes.error)) }
+                return@launch
+            }
+            val nonce = (nonceRes as AuthResult.Success).value
+            when (val tokenRes = googleSignInProvider.acquireIdToken(nonce)) {
+                is GoogleSignInResult.Token -> {
+                    when (val linkRes = repository.linkGoogleBackup(tokenRes.idToken, nonce)) {
+                        is AuthResult.Success -> refreshStatusAndEnterMeetups()
+                        is AuthResult.Failure -> _uiState.update {
+                            it.copy(isBusy = false, errorMessage = failureMessage(linkRes.error))
+                        }
+                    }
+                }
+                is GoogleSignInResult.Unavailable -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = tokenRes.message)
+                }
+                is GoogleSignInResult.Failed -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = tokenRes.message)
+                }
+                GoogleSignInResult.Cancelled -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = "Google Sign-In was cancelled.")
+                }
+            }
+        }
+    }
+
+    fun acknowledgeRecoveryCodesDone() {
+        if (!_uiState.value.recoveryCodesAcknowledged) {
+            _uiState.update {
+                it.copy(errorMessage = "Confirm you have saved your recovery codes before continuing.")
+            }
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (val res = repository.acknowledgeRecoveryCodes()) {
+                is AuthResult.Success -> refreshStatusAndEnterMeetups()
+                is AuthResult.Failure -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                }
+            }
+        }
+    }
+
+    fun verifyNewDeviceWithGoogle() {
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            val nonceRes = repository.issueNonce("new_device_backup")
+            if (nonceRes is AuthResult.Failure) {
+                _uiState.update { it.copy(isBusy = false, errorMessage = failureMessage(nonceRes.error)) }
+                return@launch
+            }
+            val nonce = (nonceRes as AuthResult.Success).value
+            when (val tokenRes = googleSignInProvider.acquireIdToken(nonce)) {
+                is GoogleSignInResult.Token -> {
+                    when (val res = repository.verifyNewDeviceBackup(googleIdToken = tokenRes.idToken, nonce = nonce)) {
+                        is AuthResult.Success -> refreshStatusAndEnterMeetups()
+                        is AuthResult.Failure -> _uiState.update {
+                            it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                        }
+                    }
+                }
+                is GoogleSignInResult.Unavailable -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = tokenRes.message)
+                }
+                is GoogleSignInResult.Failed -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = tokenRes.message)
+                }
+                GoogleSignInResult.Cancelled -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = "Google verification was cancelled.")
+                }
+            }
+        }
+    }
+
+    fun verifyNewDeviceWithRecoveryCode() {
+        val code = _uiState.value.recoveryCodeInput.trim()
+        if (code.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Enter one of your saved recovery codes.") }
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (val res = repository.verifyNewDeviceBackup(recoveryCode = code)) {
+                is AuthResult.Success -> refreshStatusAndEnterMeetups()
+                is AuthResult.Failure -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                }
+            }
+        }
+    }
+
+    fun startRestrictedRecoverySession() {
+        val st = _uiState.value
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            if (st.recoveryMethodChoice == BackupMethod.GOOGLE) {
+                val nonceRes = repository.issueNonce("recovery_start")
+                if (nonceRes is AuthResult.Failure) {
+                    _uiState.update { it.copy(isBusy = false, errorMessage = failureMessage(nonceRes.error)) }
+                    return@launch
+                }
+                val nonce = (nonceRes as AuthResult.Success).value
+                when (val tokenRes = googleSignInProvider.acquireIdToken(nonce)) {
+                    is GoogleSignInResult.Token -> {
+                        when (val res = repository.startRecovery(
+                            method = BackupMethod.GOOGLE,
+                            googleIdToken = tokenRes.idToken,
+                            nonce = nonce,
+                        )) {
+                            is AuthResult.Success -> refreshStatusForRestrictedRecovery()
+                            is AuthResult.Failure -> _uiState.update {
+                                it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                            }
+                        }
+                    }
+                    is GoogleSignInResult.Unavailable -> _uiState.update {
+                        it.copy(isBusy = false, errorMessage = tokenRes.message)
+                    }
+                    is GoogleSignInResult.Failed -> _uiState.update {
+                        it.copy(isBusy = false, errorMessage = tokenRes.message)
+                    }
+                    GoogleSignInResult.Cancelled -> _uiState.update {
+                        it.copy(isBusy = false, errorMessage = "Google verification was cancelled.")
+                    }
+                }
+            } else {
+                val oldPhone = composeE164(st.countryCodeInput, st.recoveryOldPhoneInput)
+                val code = st.recoveryCodeInput.trim()
+                if (oldPhone.length < 8 || code.isEmpty()) {
+                    _uiState.update {
+                        it.copy(isBusy = false, errorMessage = "Enter your previous mobile number and a recovery code.")
+                    }
+                    return@launch
+                }
+                when (val res = repository.startRecovery(
+                    method = BackupMethod.RECOVERY_CODES,
+                    phoneE164 = oldPhone,
+                    recoveryCode = code,
+                )) {
+                    is AuthResult.Success -> refreshStatusForRestrictedRecovery()
+                    is AuthResult.Failure -> _uiState.update {
+                        it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshStatusForRestrictedRecovery() {
+        when (val statusRes = repository.getAccountStatus()) {
+            is AuthResult.Success -> _uiState.update {
+                it.copy(
+                    stage = AuthStage.RESTRICTED_RECOVERY,
+                    accountStatus = statusRes.value,
+                    isBusy = false,
+                    errorMessage = null,
+                    recoveryOtpRequested = false,
+                    otpCodeInput = "",
+                )
+            }
+            is AuthResult.Failure -> _uiState.update {
+                it.copy(isBusy = false, errorMessage = failureMessage(statusRes.error))
+            }
+        }
+    }
+
+    fun requestPhoneReplaceOtp() {
+        val st = _uiState.value
+        val newE164 = composeE164(st.countryCodeInput, st.phoneNumberInput)
+        if (newE164.length < 8) {
+            _uiState.update { it.copy(errorMessage = "Enter your new mobile number.") }
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (val res = repository.requestPhoneReplaceOtp(newE164)) {
+                is AuthResult.Success -> {
+                    startCooldown(60)
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            activeE164Phone = newE164,
+                            recoveryOtpRequested = true,
+                            otpPurpose = OtpPurpose.RECOVERY_PHONE_REPLACE,
+                            otpCodeInput = "",
+                            infoBanner = "Enter the 6-digit code sent to $newE164.",
+                        )
+                    }
+                }
+                is AuthResult.Failure -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                }
+            }
+        }
+    }
+
+    fun submitPhoneReplace() {
+        val st = _uiState.value
+        val code = st.otpCodeInput.trim()
+        if (code.length != 6) {
+            _uiState.update { it.copy(errorMessage = "Enter the 6-digit verification code.") }
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (val res = repository.completePhoneReplace(st.activeE164Phone, code)) {
+                is AuthResult.Success -> refreshStatusAndEnterMeetups()
+                is AuthResult.Failure -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                }
+            }
+        }
+    }
+
+    fun openDobCorrection() {
+        _uiState.update {
+            it.copy(
+                stage = AuthStage.DOB_CORRECTION,
+                errorMessage = null,
+                dobCorrectionSubmittedId = null,
+            )
+        }
+    }
+
+    fun submitDobCorrection() {
+        val st = _uiState.value
+        val dobErr = DobValidation.validateLocalDob(st.dobCorrectionInput)
+        if (dobErr != null) {
+            _uiState.update { it.copy(errorMessage = dobErr) }
+            return
+        }
+        val reason = st.dobCorrectionReasonInput.trim()
+        if (reason.isEmpty()) {
+            _uiState.update { it.copy(errorMessage = "Describe why you are requesting a date-of-birth correction.") }
+            return
+        }
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (val res = repository.submitDobCorrectionRequest(st.dobCorrectionInput.trim(), reason)) {
+                is AuthResult.Success -> _uiState.update {
+                    it.copy(
+                        isBusy = false,
+                        dobCorrectionSubmittedId = res.value.requestId,
+                        infoBanner = "Correction request submitted for review.",
+                    )
+                }
+                is AuthResult.Failure -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                }
+            }
+        }
+    }
+
+    fun openSessionManagement() {
+        _uiState.update { it.copy(stage = AuthStage.SESSION_MANAGEMENT, isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (val res = repository.listSessions()) {
+                is AuthResult.Success -> _uiState.update {
+                    it.copy(isBusy = false, sessions = res.value)
+                }
+                is AuthResult.Failure -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                }
+            }
+        }
+    }
+
+    fun revokeOtherSessions() {
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (val res = repository.revokeOtherSessions()) {
+                is AuthResult.Success -> {
+                    val refreshed = repository.listSessions()
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            sessions = (refreshed as? AuthResult.Success)?.value ?: it.sessions,
+                            infoBanner = "Other sessions have been signed out.",
+                        )
+                    }
+                }
+                is AuthResult.Failure -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                }
+            }
+        }
+    }
+
+    fun returnToMeetups() {
+        _uiState.update {
+            it.copy(
+                stage = AuthStage.AUTHENTICATED_MEETUPS,
+                errorMessage = null,
+                infoBanner = null,
+            )
+        }
+    }
+
+    fun logout() {
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            repository.logout()
+            sessionStore.clearAuthCredentials()
+            _uiState.update {
+                AuthUiState(stage = AuthStage.WELCOME, isBusy = false)
+            }
+        }
+    }
+
+    fun deleteAccount() {
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            when (val res = repository.deleteAccount()) {
+                is AuthResult.Success -> {
+                    sessionStore.clearAuthCredentials()
+                    _uiState.update { AuthUiState(stage = AuthStage.WELCOME, isBusy = false, infoBanner = "Account deleted.") }
+                }
+                is AuthResult.Failure -> _uiState.update {
+                    it.copy(isBusy = false, errorMessage = failureMessage(res.error))
+                }
+            }
+        }
+    }
+
+    fun onSessionUnauthorized() {
+        sessionStore.clearAuthCredentials()
+        _uiState.update {
+            AuthUiState(
+                stage = AuthStage.SIGN_IN,
+                isBusy = false,
+                errorMessage = "Your session ended. Sign in to continue.",
+            )
+        }
+    }
+
+    private suspend fun refreshStatusAndEnterMeetups() {
+        when (val statusRes = repository.getAccountStatus()) {
+            is AuthResult.Success -> applyServerAccountStatus(statusRes.value)
+            is AuthResult.Failure -> _uiState.update {
+                it.copy(isBusy = false, errorMessage = failureMessage(statusRes.error))
+            }
+        }
+    }
+
+    private fun startCooldown(seconds: Int) {
+        cooldownJob?.cancel()
+        cooldownJob = scope.launch {
+            var remaining = seconds
+            while (remaining > 0) {
+                _uiState.update { it.copy(resendCooldownSeconds = remaining) }
+                delay(1000L)
+                remaining -= 1
+            }
+            _uiState.update { it.copy(resendCooldownSeconds = 0) }
+        }
+    }
+
+    private fun failureMessage(failure: AuthFailure): String = when (failure) {
+        is AuthFailure.Offline -> failure.message
+        is AuthFailure.Unconfigured -> failure.message
+        is AuthFailure.Unauthorized -> failure.message
+        is AuthFailure.Forbidden -> failure.message
+        is AuthFailure.Conflict -> failure.message
+        is AuthFailure.RateLimited -> failure.message
+        is AuthFailure.Validation -> failure.message
+        is AuthFailure.ServerError -> failure.message
+    }
+}
