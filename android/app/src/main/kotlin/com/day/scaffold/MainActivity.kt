@@ -1,50 +1,38 @@
 package com.day.scaffold
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import com.day.scaffold.meetup.domain.AccessGateReason
+import com.day.scaffold.meetup.domain.MeetupFailure
+import com.day.scaffold.meetup.ui.AccessBlockedScreen
+import com.day.scaffold.meetup.ui.DaySliceTheme
 
+/**
+ * Release/default launcher fails closed until live mobile verification and 18+
+ * session onboarding are configured; never ships dev bypasses or test tokens.
+ */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
 
         setContent {
-            val colors = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
-
-            MaterialTheme(colorScheme = colors) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .safeDrawingPadding()
-                            .padding(horizontal = 24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            modifier = Modifier.semantics { heading() },
-                            style = MaterialTheme.typography.headlineMedium,
-                        )
-                    }
-                }
+            DaySliceTheme {
+                AccessBlockedScreen(
+                    blocked = MeetupFailure.AuthBlocked(
+                        reason = AccessGateReason.UNCONFIGURED_AUTH,
+                        message = "Sign in with mobile verification and 18+ confirmation to continue. Live authentication is not yet configured.",
+                        retrySupported = false,
+                        appealSupported = false,
+                    ),
+                )
             }
         }
     }

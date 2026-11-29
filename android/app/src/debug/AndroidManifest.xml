@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+    <application android:networkSecurityConfig="@xml/network_security_config">
         <activity
             android:name="com.day.scaffold.debug.DebugD02PendingActivity"
             android:exported="true"
@@ -10,6 +10,11 @@
             android:name="com.day.scaffold.debug.DebugD02JourneyActivity"
             android:exported="true"
             android:label="Day D02 Journey (Debug)"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+        <activity
+            android:name="com.day.scaffold.debug.DebugConnectedSliceActivity"
+            android:exported="true"
+            android:label="Day Connected Slice (Debug)"
             android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
     </application>
 </manifest>

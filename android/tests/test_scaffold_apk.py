@@ -63,7 +63,7 @@ def test_debug_apk_declares_the_day_launcher(badging: list[str]) -> None:
     assert launchers[0].startswith(f"launchable-activity: name='{PACKAGE}.MainActivity'")
 
 
-def test_debug_apk_requests_only_the_signature_receiver_permission(
+def test_debug_apk_requests_only_least_privilege_transport_and_receiver_permissions(
     apk_tools: tuple[Path, Path],
 ) -> None:
     manifest = _dump(apk_tools, "xmltree", "AndroidManifest.xml")
@@ -74,14 +74,21 @@ def test_debug_apk_requests_only_the_signature_receiver_permission(
         manifest,
         re.MULTILINE,
     )
-    assert [tag for tag, _ in permissions] == ["permission", "uses-permission"]
-    declared, requested = (attributes for _, attributes in permissions)
-    name = rf'^      A: android:name\(0x[\da-f]+\)="{re.escape(RECEIVER_PERMISSION)}"'
-    assert re.search(name, declared, re.MULTILINE)
-    assert re.search(name, requested, re.MULTILINE)
+    declared = [attrs for tag, attrs in permissions if tag == "permission"]
+    requested = [attrs for tag, attrs in permissions if tag.startswith("uses-permission")]
+    assert len(declared) == 1
+    receiver_name = rf'^      A: android:name\(0x[\da-f]+\)="{re.escape(RECEIVER_PERMISSION)}"'
+    assert re.search(receiver_name, declared[0], re.MULTILINE)
     # The compiled protection level for Android's pure "signature" is 0x2.
     assert re.search(
         r"^      A: android:protectionLevel\(0x[\da-f]+\)=\(type 0x11\)0x2$",
-        declared,
+        declared[0],
         re.MULTILINE,
     )
+
+    requested_names: set[str] = set()
+    for attrs in requested:
+        match = re.search(r'^      A: android:name\(0x[\da-f]+\)="([^"]+)"', attrs, re.MULTILINE)
+        assert match is not None
+        requested_names.add(match.group(1))
+    assert requested_names == {RECEIVER_PERMISSION, "android.permission.INTERNET"}

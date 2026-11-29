@@ -48,3 +48,21 @@ python tests/run_d02_journey.py
 ```
 
 Visual palette note: the accepted debug `D02-pending` master colors (`#FFFFFF` background, `#13171C` primary ink, `#49454F` secondary ink, `#B3261E` withdraw red, `#1B4EB4` active blue, `#E6E6E6` divider) differ from earlier approved visual tokens (primary `#1F4E79`, background `#F6F7F9`, text `#1B1F23`, outline `#6B7280`). No palette reconciliation or recoloring is performed here; reconciling those token sets remains an unresolved visual specification choice. See [review-evidence/d02-journey/README.md](review-evidence/d02-journey/README.md) for current provenance, verified checks, and remaining accessibility limitations.
+
+## Connected vertical slice (Clean Architecture & MVVM)
+
+Following [the Android role specification](../docs/agents/android.md), [Android architecture](../docs/architecture/android.md), and [the architecture dependency diagrams](../docs/architecture/diagrams.md):
+
+- `com.day.scaffold.meetup.domain` holds framework-free models and the `MeetupRepository` port.
+- `com.day.scaffold.meetup.data` implements `HttpMeetupRepository` (`java.net.HttpURLConnection` + pure-Kotlin `SimpleJsonParser`) with Bearer authentication only (`android.permission.INTERNET`, debug-only loopback cleartext config for `127.0.0.1` / `10.0.2.2`).
+- `com.day.scaffold.meetup.ui` provides `MeetupController` (`StateFlow<MeetupUiState>`) and reusable light-theme Compose screens (`ConnectedMeetupApp`, `AccessBlockedScreen`) with zero debug counters, reviewer controls, credentials, or policy notes.
+- `MainActivity` fails closed until live mobile verification and 18+ session onboarding are wired; `com.day.scaffold/.debug.DebugConnectedSliceActivity` (`debug` source set only) composes the connected slice against an explicitly launched local backend session.
+
+Run JVM unit tests (`:app:testDebugUnitTest`), debug build/lint, APK metadata checks, and the connected emulator harness from `android/`:
+
+```sh
+./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+python tests/run_connected_slice.py --dsn "<disposable-postgres-dsn>"
+# Or against explicit DEV_ONLY_IN_MEMORY backend when Linux Docker PostgreSQL is unavailable:
+python tests/run_connected_slice.py --in-memory
+```
