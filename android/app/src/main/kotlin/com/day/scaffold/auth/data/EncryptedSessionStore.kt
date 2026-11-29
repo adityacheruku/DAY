@@ -38,31 +38,33 @@ class EncryptedSessionStore internal constructor(
     }
 
     @Synchronized
-    override fun saveSession(session: StoredAuthSession) {
-        check(
+    override fun saveSession(session: StoredAuthSession): Boolean =
+        try {
             prefs.edit()
                 .putString(KEY_BASE_URL, session.baseUrl)
                 .putString(KEY_SESSION_TOKEN, session.sessionToken)
                 .putString(KEY_ACCOUNT_ID, session.accountId)
                 .putString(KEY_SESSION_ID, session.sessionId)
                 .commit()
-        ) {
-            "Could not persist encrypted session credentials."
+        } catch (_: Exception) {
+            false
         }
-    }
 
     @Synchronized
-    override fun clearAuthCredentials() {
-        val baseUrl = prefs.getString(KEY_BASE_URL, null) ?: fallbackBaseUrl
-        val editor = prefs.edit()
-            .remove(KEY_SESSION_TOKEN)
-            .remove(KEY_ACCOUNT_ID)
-            .remove(KEY_SESSION_ID)
-        if (!baseUrl.isNullOrBlank()) {
-            editor.putString(KEY_BASE_URL, baseUrl)
+    override fun clearAuthCredentials(): Boolean =
+        try {
+            val baseUrl = prefs.getString(KEY_BASE_URL, null) ?: fallbackBaseUrl
+            val editor = prefs.edit()
+                .remove(KEY_SESSION_TOKEN)
+                .remove(KEY_ACCOUNT_ID)
+                .remove(KEY_SESSION_ID)
+            if (!baseUrl.isNullOrBlank()) {
+                editor.putString(KEY_BASE_URL, baseUrl)
+            }
+            editor.commit()
+        } catch (_: Exception) {
+            false
         }
-        editor.commit()
-    }
 
     @Synchronized
     fun clearAll() {
@@ -97,12 +99,14 @@ class InMemorySessionStore(initialSession: StoredAuthSession? = null) : SessionS
 
     override fun currentSession(): StoredAuthSession? = session
 
-    override fun saveSession(session: StoredAuthSession) {
+    override fun saveSession(session: StoredAuthSession): Boolean {
         this.session = session
+        return true
     }
 
-    override fun clearAuthCredentials() {
-        val current = session ?: return
+    override fun clearAuthCredentials(): Boolean {
+        val current = session ?: return true
         session = current.copy(sessionToken = "", accountId = null, sessionId = null)
+        return true
     }
 }

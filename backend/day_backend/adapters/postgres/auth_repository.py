@@ -248,7 +248,65 @@ class PgAuthTransaction:
             raise AuthNotFoundError("Account not found")
         return _row_to_account(row)
 
-    def delete_account(self, account_id: str) -> bool:
+    def delete_account_and_resolve_meetups(self, account_id: str, deleted_at: datetime) -> bool:
+        acc_row = self._conn.execute(
+            "SELECT account_id FROM accounts WHERE account_id = %s::uuid FOR UPDATE",
+            (account_id,),
+        ).fetchone()
+        if acc_row is None:
+            return False
+
+        # PR22-R4: resolve active meetup obligations atomically in plan-before-request lock order.
+        has_plans = self._conn.execute(
+            "SELECT to_regclass('public.plans'), to_regclass('public.join_requests')"
+        ).fetchone()
+        if has_plans and has_plans[0] is not None and has_plans[1] is not None:
+            # Lock all affected active upcoming plans in deterministic ID order first.
+            locked_plans = self._conn.execute(
+                "SELECT id FROM plans "
+                "WHERE status = 'active' AND starts_at > %s AND ("
+                "  organizer_id = %s OR id IN ("
+                "    SELECT plan_id FROM join_requests "
+                "    WHERE requester_id = %s AND status IN ('pending', 'approved')"
+                "  )"
+                ") "
+                "ORDER BY id FOR UPDATE",
+                (deleted_at, account_id, account_id),
+            ).fetchall()
+
+            if locked_plans:
+                # 1. Cancel active upcoming plans hosted by the deleted organizer.
+                self._conn.execute(
+                    "UPDATE plans SET status = 'cancelled', "
+                    "cancelled_at = GREATEST(%s, created_at), "
+                    "version = version + 1, "
+                    "updated_at = GREATEST(%s, created_at) "
+                    "WHERE organizer_id = %s AND status = 'active' AND starts_at > %s",
+                    (deleted_at, deleted_at, account_id, deleted_at),
+                )
+
+                # 2. Withdraw open pending/approved join requests on active upcoming plans
+                # and advance each affected plan's version so occupancy & stale checks stay accurate.
+                withdrawn_rows = self._conn.execute(
+                    "UPDATE join_requests jr SET status = 'withdrawn', "
+                    "withdrawn_at = GREATEST(%s, jr.created_at), "
+                    "updated_at = GREATEST(%s, jr.created_at) "
+                    "FROM plans p "
+                    "WHERE jr.plan_id = p.id AND jr.requester_id = %s "
+                    "AND jr.status IN ('pending', 'approved') "
+                    "AND p.status = 'active' AND p.starts_at > %s "
+                    "RETURNING jr.plan_id",
+                    (deleted_at, deleted_at, account_id, deleted_at),
+                ).fetchall()
+                affected_plan_ids = sorted({str(r[0]) for r in withdrawn_rows})
+                if affected_plan_ids:
+                    self._conn.execute(
+                        "UPDATE plans SET version = version + 1, "
+                        "updated_at = GREATEST(%s, created_at) "
+                        "WHERE id = ANY(%s) AND organizer_id <> %s",
+                        (deleted_at, affected_plan_ids, account_id),
+                    )
+
         row = self._conn.execute(
             "DELETE FROM accounts WHERE account_id = %s::uuid RETURNING account_id",
             (account_id,),
@@ -391,13 +449,22 @@ class PgAuthTransaction:
         assert row is not None
         return _row_to_recovery_set(row)
 
-    def supersede_active_recovery_set(
+    def supersede_unacknowledged_recovery_sets(
         self, *, account_id: str, superseded_at: datetime
     ) -> None:
         self._conn.execute(
             "UPDATE recovery_code_sets SET superseded_at = %s "
-            "WHERE account_id = %s::uuid AND superseded_at IS NULL",
+            "WHERE account_id = %s::uuid AND acknowledged = false AND superseded_at IS NULL",
             (superseded_at, account_id),
+        )
+
+    def supersede_other_recovery_sets(
+        self, *, account_id: str, keep_set_id: str, superseded_at: datetime
+    ) -> None:
+        self._conn.execute(
+            "UPDATE recovery_code_sets SET superseded_at = %s "
+            "WHERE account_id = %s::uuid AND set_id <> %s::uuid AND superseded_at IS NULL",
+            (superseded_at, account_id, keep_set_id),
         )
 
     def insert_recovery_code(self, *, code_id: str, set_id: str, code_hash: str) -> None:
@@ -406,17 +473,29 @@ class PgAuthTransaction:
             (code_id, set_id, code_hash),
         )
 
-    def acknowledge_recovery_set(self, set_id: str) -> None:
-        self._conn.execute(
-            "UPDATE recovery_code_sets SET acknowledged = true WHERE set_id = %s::uuid",
+    def find_recovery_set_by_id(
+        self, *, account_id: str, set_id: str
+    ) -> RecoveryCodeSetRecord | None:
+        row = self._conn.execute(
+            "SELECT set_id, account_id, acknowledged, superseded_at "
+            "FROM recovery_code_sets WHERE account_id = %s::uuid AND set_id = %s::uuid",
+            (account_id, set_id),
+        ).fetchone()
+        return _row_to_recovery_set(row) if row else None
+
+    def acknowledge_recovery_set(self, set_id: str) -> bool:
+        row = self._conn.execute(
+            "UPDATE recovery_code_sets SET acknowledged = true "
+            "WHERE set_id = %s::uuid AND superseded_at IS NULL RETURNING set_id",
             (set_id,),
-        )
+        ).fetchone()
+        return row is not None
 
     def find_active_recovery_set(self, account_id: str) -> RecoveryCodeSetRecord | None:
         row = self._conn.execute(
             "SELECT set_id, account_id, acknowledged, superseded_at "
             "FROM recovery_code_sets "
-            "WHERE account_id = %s::uuid AND superseded_at IS NULL "
+            "WHERE account_id = %s::uuid AND acknowledged = true AND superseded_at IS NULL "
             "ORDER BY created_at DESC LIMIT 1",
             (account_id,),
         ).fetchone()
@@ -500,6 +579,31 @@ class PgAuthTransaction:
             "RETURNING session_id",
             (revoked_at, account_id, keep_session_id),
         ).fetchall()
+        return len(rows)
+
+    def revoke_sessions_by_scope(
+        self,
+        *,
+        account_id: str,
+        session_scope: str,
+        keep_session_id: str | None,
+        revoked_at: datetime,
+    ) -> int:
+        if keep_session_id is None:
+            rows = self._conn.execute(
+                "UPDATE sessions SET revoked_at = %s "
+                "WHERE account_id = %s::uuid AND session_scope = %s AND revoked_at IS NULL "
+                "RETURNING session_id",
+                (revoked_at, account_id, session_scope),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "UPDATE sessions SET revoked_at = %s "
+                "WHERE account_id = %s::uuid AND session_scope = %s "
+                "AND session_id <> %s::uuid AND revoked_at IS NULL "
+                "RETURNING session_id",
+                (revoked_at, account_id, session_scope, keep_session_id),
+            ).fetchall()
         return len(rows)
 
     def update_session_access(

@@ -2,7 +2,8 @@
 
 Orchestrates domain evaluators and persistence ports without importing HTTP,
 SQL, or network packages. Never logs plaintext phone numbers, DOBs, OTPs,
-recovery codes, or session secrets.
+recovery codes, or session secrets. Fails closed when approved AuthPolicyConfig
+or live providers are not supplied.
 """
 
 from __future__ import annotations
@@ -14,8 +15,6 @@ import hmac
 import uuid
 
 from day_backend.application.auth_ports import (
-    AccountRecord,
-    AuthContentionError,
     AuthDuplicateError,
     AuthPersistenceError,
     AuthTransaction,
@@ -33,7 +32,6 @@ from day_backend.application.auth_ports import (
 )
 from day_backend.domain.auth_core import (
     AgeKind,
-    OTP_TTL_SECONDS,
     OtpVerifyKind,
     OtpVerifyReason,
     StoredOtpChallenge,
@@ -76,11 +74,29 @@ class VerifiedActorView:
     backup_verified: bool
 
 
-# Conservative scaffolding defaults (explicitly configurable, not prod-approved).
-_SESSION_TTL_DAYS = 90
-_NONCE_TTL_SECONDS = 300
-_OTP_MAX_DISPATCH_PER_WINDOW = 3
-_OTP_MAX_ATTEMPT_PER_WINDOW = 10
+@dataclass(frozen=True)
+class AuthPolicyConfig:
+    """Explicit operational auth policy; omitted in production to fail closed."""
+
+    otp_length: int
+    otp_ttl_seconds: int
+    otp_max_attempts: int
+    otp_max_dispatch_per_window: int
+    otp_max_attempt_per_window: int
+    session_ttl_days: int
+    nonce_ttl_seconds: int
+
+    def __post_init__(self) -> None:
+        if not (4 <= self.otp_length <= 10):
+            raise ValueError("otp_length must be between 4 and 10.")
+        if not (60 <= self.otp_ttl_seconds <= 900):
+            raise ValueError("otp_ttl_seconds must be between 60 and 900.")
+        if not (1 <= self.otp_max_attempts <= 10):
+            raise ValueError("otp_max_attempts must be between 1 and 10.")
+        if self.otp_max_dispatch_per_window < 1 or self.otp_max_attempt_per_window < 1:
+            raise ValueError("Rate-limit window budgets must be >= 1.")
+        if self.session_ttl_days < 1 or self.nonce_ttl_seconds < 30:
+            raise ValueError("Session and nonce TTLs must be positive.")
 
 
 class AuthOutcome(Enum):
@@ -90,6 +106,7 @@ class AuthOutcome(Enum):
 
 
 class AuthReason(Enum):
+    AUTH_POLICY_UNCONFIGURED = "authentication_unavailable"
     UNDERAGE = "underage"
     INVALID_DOB = "invalid_dob"
     FUTURE_DOB = "future_dob"
@@ -98,6 +115,7 @@ class AuthReason(Enum):
     INVALID_PHONE = "invalid_phone"
     INVALID_INPUT = "invalid_input"
     PHONE_ALREADY_REGISTERED = "phone_already_registered"
+    PHONE_ALREADY_VERIFIED = "phone_already_verified"
     PHONE_NOT_VERIFIED = "phone_not_verified"
     GOOGLE_SUB_COLLISION = "google_sub_collision"
     ACCOUNT_NOT_FOUND = "account_not_found"
@@ -139,7 +157,7 @@ class OnboardingStartResult:
 class OtpRequestResult:
     outcome: AuthOutcome
     challenge_id: str | None = None
-    expires_in_seconds: int = OTP_TTL_SECONDS
+    expires_in_seconds: int = 0
     reason: AuthReason | None = None
 
 
@@ -155,7 +173,7 @@ class OnboardingPhoneVerifyResult:
 class NonceResult:
     outcome: AuthOutcome
     nonce: str | None = None
-    expires_in_seconds: int = _NONCE_TTL_SECONDS
+    expires_in_seconds: int = 0
     reason: AuthReason | None = None
 
 
@@ -251,6 +269,7 @@ class AuthService:
         uow: AuthUnitOfWork,
         *,
         secret_pepper: bytes,
+        policy: AuthPolicyConfig | None = None,
         sms_provider: SmsProvider | None = None,
         google_verifier: GoogleTokenVerifier | None = None,
     ) -> None:
@@ -258,12 +277,12 @@ class AuthService:
             raise ValueError("secret_pepper must be at least 16 bytes.")
         self._uow = uow
         self._pepper = secret_pepper
+        self._policy = policy
         self._sms: SmsProvider = sms_provider or FailClosedSmsProvider()
         self._google: GoogleTokenVerifier = google_verifier or FailClosedGoogleTokenVerifier()
 
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
+    def _require_policy(self) -> AuthPolicyConfig | None:
+        return self._policy
 
     def _issue_session(
         self,
@@ -274,6 +293,7 @@ class AuthService:
         backup_verified: bool,
         device_fingerprint: str | None,
         now: datetime,
+        policy: AuthPolicyConfig,
     ) -> tuple[SessionRecord, str]:
         session_id = str(uuid.uuid4())
         secret = generate_session_secret()
@@ -290,7 +310,7 @@ class AuthService:
             device_fingerprint_hash=fp_hash,
             session_scope=session_scope,
             backup_verified=backup_verified,
-            expires_at=now + timedelta(days=_SESSION_TTL_DAYS),
+            expires_at=now + timedelta(days=policy.session_ttl_days),
         )
         return rec, f"{session_id}.{secret}"
 
@@ -301,10 +321,6 @@ class AuthService:
             return None
         return normalized, hash_phone_e164(normalized, self._pepper)
 
-    # ------------------------------------------------------------------
-    # Onboarding step 1: DOB + 18+ declaration
-    # ------------------------------------------------------------------
-
     def start_onboarding(
         self,
         *,
@@ -313,6 +329,12 @@ class AuthService:
         adult_declaration_accepted: bool,
         device_fingerprint: str | None = None,
     ) -> OnboardingStartResult:
+        policy = self._require_policy()
+        if policy is None:
+            return OnboardingStartResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.AUTH_POLICY_UNCONFIGURED,
+            )
         if not adult_declaration_accepted:
             return OnboardingStartResult(
                 outcome=AuthOutcome.REJECTED,
@@ -355,6 +377,7 @@ class AuthService:
                     backup_verified=False,
                     device_fingerprint=device_fingerprint,
                     now=now,
+                    policy=policy,
                 )
                 return OnboardingStartResult(
                     outcome=AuthOutcome.APPLIED,
@@ -369,10 +392,6 @@ class AuthService:
                 reason=AuthReason.PERSISTENCE_UNAVAILABLE,
             )
 
-    # ------------------------------------------------------------------
-    # Onboarding step 2: phone OTP request & verify
-    # ------------------------------------------------------------------
-
     def request_onboarding_phone_otp(
         self,
         *,
@@ -380,6 +399,12 @@ class AuthService:
         session_scope: str,
         phone_e164: str,
     ) -> OtpRequestResult:
+        policy = self._require_policy()
+        if policy is None:
+            return OtpRequestResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.AUTH_POLICY_UNCONFIGURED,
+            )
         if session_scope != "onboarding":
             return OtpRequestResult(
                 outcome=AuthOutcome.REJECTED,
@@ -392,13 +417,36 @@ class AuthService:
                 reason=AuthReason.INVALID_PHONE,
             )
         normalized_e164, phone_hash = parsed
-        return self._dispatch_otp(
-            phone_hash=phone_hash,
-            phone_e164=normalized_e164,
-            purpose="phone_verify",
-            account_id=account_id,
-            actually_send=True,
-        )
+
+        # PR22-R1: refuse onboarding phone OTP if account already has a verified phone
+        try:
+            with self._uow.write_transaction() as tx:
+                now = tx.read_clock()
+                account = tx.find_account_by_id(account_id)
+                if account is None:
+                    return OtpRequestResult(
+                        outcome=AuthOutcome.REJECTED,
+                        reason=AuthReason.ACCOUNT_NOT_FOUND,
+                    )
+                if account.phone_hash is not None or account.phone_verified_at is not None:
+                    return OtpRequestResult(
+                        outcome=AuthOutcome.REJECTED,
+                        reason=AuthReason.PHONE_ALREADY_VERIFIED,
+                    )
+                return self._dispatch_otp_in_tx(
+                    tx,
+                    now=now,
+                    phone_hash=phone_hash,
+                    phone_e164=normalized_e164,
+                    purpose="phone_verify",
+                    account_id=account_id,
+                    policy=policy,
+                )
+        except AuthPersistenceError:
+            return OtpRequestResult(
+                outcome=AuthOutcome.CONTENTION,
+                reason=AuthReason.PERSISTENCE_UNAVAILABLE,
+            )
 
     def verify_onboarding_phone_otp(
         self,
@@ -408,6 +456,12 @@ class AuthService:
         phone_e164: str,
         otp_code: str,
     ) -> OnboardingPhoneVerifyResult:
+        policy = self._require_policy()
+        if policy is None:
+            return OnboardingPhoneVerifyResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.AUTH_POLICY_UNCONFIGURED,
+            )
         if session_scope != "onboarding":
             return OnboardingPhoneVerifyResult(
                 outcome=AuthOutcome.REJECTED,
@@ -430,12 +484,18 @@ class AuthService:
                         outcome=AuthOutcome.REJECTED,
                         reason=AuthReason.ACCOUNT_NOT_FOUND,
                     )
+                # PR22-R1: an old onboarding session cannot overwrite an already-verified phone.
+                if account.phone_hash is not None or account.phone_verified_at is not None:
+                    return OnboardingPhoneVerifyResult(
+                        outcome=AuthOutcome.REJECTED,
+                        reason=AuthReason.PHONE_ALREADY_VERIFIED,
+                    )
 
                 window_start = _otp_window_start(now)
                 attempt_count = tx.increment_otp_attempt(
                     phone_hash=phone_hash, window_start=window_start
                 )
-                if attempt_count > _OTP_MAX_ATTEMPT_PER_WINDOW:
+                if attempt_count > policy.otp_max_attempt_per_window:
                     return OnboardingPhoneVerifyResult(
                         outcome=AuthOutcome.REJECTED,
                         reason=AuthReason.RATE_LIMITED,
@@ -467,6 +527,8 @@ class AuthService:
                     purpose="phone_verify",
                     pepper=self._pepper,
                     evaluated_at=now,
+                    otp_length=policy.otp_length,
+                    max_attempts=policy.otp_max_attempts,
                     expected_account_id=account_id,
                 )
                 if verdict.kind is OtpVerifyKind.REJECTED:
@@ -482,7 +544,6 @@ class AuthService:
                         reason=AuthReason.OTP_USED,
                     )
 
-                # Post-OTP collision check: never silently merge or reassign!
                 existing = tx.find_account_by_phone_hash(phone_hash)
                 if existing is not None and existing.account_id != account_id:
                     return OnboardingPhoneVerifyResult(
@@ -509,16 +570,18 @@ class AuthService:
                 reason=AuthReason.PERSISTENCE_UNAVAILABLE,
             )
 
-    # ------------------------------------------------------------------
-    # Single-use server nonce issuance for Google Sign-In
-    # ------------------------------------------------------------------
-
     def issue_auth_nonce(
         self,
         *,
         purpose: str,
         account_id: str | None = None,
     ) -> NonceResult:
+        policy = self._require_policy()
+        if policy is None:
+            return NonceResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.AUTH_POLICY_UNCONFIGURED,
+            )
         if purpose not in ("link_google", "new_device_backup", "recovery_start"):
             return NonceResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.INVALID_INPUT)
         if purpose in ("link_google", "new_device_backup") and account_id is None:
@@ -532,22 +595,18 @@ class AuthService:
                     nonce=nonce,
                     account_id=account_id,
                     purpose=purpose,
-                    expires_at=now + timedelta(seconds=_NONCE_TTL_SECONDS),
+                    expires_at=now + timedelta(seconds=policy.nonce_ttl_seconds),
                 )
             return NonceResult(
                 outcome=AuthOutcome.APPLIED,
                 nonce=nonce,
-                expires_in_seconds=_NONCE_TTL_SECONDS,
+                expires_in_seconds=policy.nonce_ttl_seconds,
             )
         except AuthPersistenceError:
             return NonceResult(
                 outcome=AuthOutcome.CONTENTION,
                 reason=AuthReason.PERSISTENCE_UNAVAILABLE,
             )
-
-    # ------------------------------------------------------------------
-    # Onboarding step 3: establish backup method
-    # ------------------------------------------------------------------
 
     def link_google_backup(
         self,
@@ -558,6 +617,11 @@ class AuthService:
         id_token: str,
         nonce: str,
     ) -> BackupSetupResult:
+        if self._require_policy() is None:
+            return BackupSetupResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.AUTH_POLICY_UNCONFIGURED,
+            )
         if session_scope != "onboarding":
             return BackupSetupResult(
                 outcome=AuthOutcome.REJECTED,
@@ -589,7 +653,7 @@ class AuthService:
                     return BackupSetupResult(
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.PHONE_NOT_VERIFIED
                     )
-                if tx.get_backup_method(account_id) is not None:
+                if account.onboarding_complete or tx.get_backup_method(account_id) is not None:
                     return BackupSetupResult(
                         outcome=AuthOutcome.REJECTED,
                         reason=AuthReason.BACKUP_ALREADY_ESTABLISHED,
@@ -622,6 +686,13 @@ class AuthService:
                 tx.update_session_access(
                     session_id=session_id, session_scope="full", backup_verified=True
                 )
+                # PR22-R1: revoke all other onboarding sessions once onboarding completes.
+                tx.revoke_sessions_by_scope(
+                    account_id=account_id,
+                    session_scope="onboarding",
+                    keep_session_id=session_id,
+                    revoked_at=now,
+                )
                 return BackupSetupResult(
                     outcome=AuthOutcome.APPLIED,
                     method="google",
@@ -644,6 +715,11 @@ class AuthService:
         account_id: str,
         session_scope: str,
     ) -> BackupSetupResult:
+        if self._require_policy() is None:
+            return BackupSetupResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.AUTH_POLICY_UNCONFIGURED,
+            )
         if session_scope not in ("onboarding", "full"):
             return BackupSetupResult(
                 outcome=AuthOutcome.REJECTED,
@@ -662,6 +738,10 @@ class AuthService:
                     return BackupSetupResult(
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.PHONE_NOT_VERIFIED
                     )
+                if session_scope == "onboarding" and account.onboarding_complete:
+                    return BackupSetupResult(
+                        outcome=AuthOutcome.REJECTED, reason=AuthReason.SESSION_SCOPE_INVALID
+                    )
                 existing_backup = tx.get_backup_method(account_id)
                 if existing_backup is not None and existing_backup.method == "google":
                     return BackupSetupResult(
@@ -669,8 +749,9 @@ class AuthService:
                         reason=AuthReason.BACKUP_ALREADY_ESTABLISHED,
                     )
 
-                # Supersede any prior active/unacknowledged set so old codes stop working
-                tx.supersede_active_recovery_set(account_id=account_id, superseded_at=now)
+                # PR22-R5: supersede only unacknowledged pending sets; preserve the working
+                # acknowledged backup set until the replacement set is explicitly acknowledged.
+                tx.supersede_unacknowledged_recovery_sets(account_id=account_id, superseded_at=now)
                 plain_codes = generate_recovery_codes()
                 set_id = str(uuid.uuid4())
                 tx.insert_recovery_code_set(
@@ -701,12 +782,31 @@ class AuthService:
         account_id: str,
         session_id: str,
         session_scope: str,
+        set_id: str,
     ) -> BackupSetupResult:
+        if self._require_policy() is None:
+            return BackupSetupResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.AUTH_POLICY_UNCONFIGURED,
+            )
         if session_scope not in ("onboarding", "full"):
             return BackupSetupResult(
                 outcome=AuthOutcome.REJECTED,
                 reason=AuthReason.SESSION_SCOPE_INVALID,
             )
+        if not set_id or not set_id.strip():
+            return BackupSetupResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.INVALID_INPUT,
+            )
+        try:
+            uuid.UUID(set_id.strip())
+        except ValueError:
+            return BackupSetupResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.INVALID_INPUT,
+            )
+        clean_set_id = set_id.strip()
 
         try:
             with self._uow.write_transaction() as tx:
@@ -720,14 +820,27 @@ class AuthService:
                     return BackupSetupResult(
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.PHONE_NOT_VERIFIED
                     )
-                active_set = tx.find_active_recovery_set(account_id)
-                if active_set is None:
+                # PR22-R1: A retained onboarding session MUST NOT elevate once onboarding completed.
+                if session_scope == "onboarding" and (
+                    account.onboarding_complete or tx.get_backup_method(account_id) is not None
+                ):
+                    return BackupSetupResult(
+                        outcome=AuthOutcome.REJECTED,
+                        reason=AuthReason.SESSION_SCOPE_INVALID,
+                    )
+
+                # PR22-R5: Verify exact displayed set_id belongs to this account & is unsuperseded.
+                target_set = tx.find_recovery_set_by_id(account_id=account_id, set_id=clean_set_id)
+                if target_set is None or target_set.superseded_at is not None:
                     return BackupSetupResult(
                         outcome=AuthOutcome.REJECTED,
                         reason=AuthReason.NO_ACTIVE_RECOVERY_SET,
                     )
 
-                tx.acknowledge_recovery_set(active_set.set_id)
+                tx.supersede_other_recovery_sets(
+                    account_id=account_id, keep_set_id=clean_set_id, superseded_at=now
+                )
+                tx.acknowledge_recovery_set(clean_set_id)
                 tx.upsert_backup_method(
                     account_id=account_id, method="recovery_codes", established_at=now
                 )
@@ -736,10 +849,16 @@ class AuthService:
                     tx.update_session_access(
                         session_id=session_id, session_scope="full", backup_verified=True
                     )
+                    tx.revoke_sessions_by_scope(
+                        account_id=account_id,
+                        session_scope="onboarding",
+                        keep_session_id=session_id,
+                        revoked_at=now,
+                    )
                 return BackupSetupResult(
                     outcome=AuthOutcome.APPLIED,
                     method="recovery_codes",
-                    set_id=active_set.set_id,
+                    set_id=clean_set_id,
                     onboarding_complete=True,
                 )
         except AuthPersistenceError:
@@ -748,19 +867,19 @@ class AuthService:
                 reason=AuthReason.PERSISTENCE_UNAVAILABLE,
             )
 
-    # ------------------------------------------------------------------
-    # Sign-in: request OTP, verify OTP, new-device backup verification
-    # ------------------------------------------------------------------
-
     def request_signin_otp(self, *, phone_e164: str) -> OtpRequestResult:
         """Stage-1 uniform OTP request for sign-in (never reveals account existence)."""
+        policy = self._require_policy()
+        if policy is None:
+            return OtpRequestResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.AUTH_POLICY_UNCONFIGURED,
+            )
         parsed = self._hash_phone_safe(phone_e164)
         if parsed is None:
             return OtpRequestResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.INVALID_PHONE)
         normalized_e164, phone_hash = parsed
 
-        # Check existence inside tx solely to decide whether to send SMS; still
-        # enforce rate-limit and return an identical response shape even if absent.
         try:
             with self._uow.write_transaction() as tx:
                 now = tx.read_clock()
@@ -769,33 +888,27 @@ class AuthService:
                 dispatch_count = tx.increment_otp_dispatch(
                     phone_hash=phone_hash, window_start=window_start
                 )
-                if dispatch_count > _OTP_MAX_DISPATCH_PER_WINDOW:
+                if dispatch_count > policy.otp_max_dispatch_per_window:
                     return OtpRequestResult(
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.RATE_LIMITED
                     )
                 if account is None:
-                    # Uniform acknowledgement without creating/disclosing account
                     return OtpRequestResult(
                         outcome=AuthOutcome.APPLIED,
                         challenge_id=str(uuid.uuid4()),
-                        expires_in_seconds=OTP_TTL_SECONDS,
+                        expires_in_seconds=policy.otp_ttl_seconds,
                     )
 
-                tx.invalidate_otp_challenges(
-                    phone_hash=phone_hash, purpose="new_device", invalidated_at=now
-                )
-                otp_code = generate_otp_code()
-                nonce = generate_nonce()
-                challenge = tx.insert_otp_challenge(
-                    challenge_id=str(uuid.uuid4()),
-                    account_id=account.account_id,
+                return self._dispatch_otp_in_tx(
+                    tx,
+                    now=now,
                     phone_hash=phone_hash,
+                    phone_e164=normalized_e164,
                     purpose="new_device",
-                    otp_hash=hash_otp(otp_code, nonce, self._pepper),
-                    expires_at=otp_expires_at(now),
-                    nonce=nonce,
+                    account_id=account.account_id,
+                    policy=policy,
+                    already_counted_dispatch=True,
                 )
-            return self._send_otp_only(phone_e164=normalized_e164, otp_code=otp_code, challenge_id=challenge.challenge_id)
         except AuthPersistenceError:
             return OtpRequestResult(
                 outcome=AuthOutcome.CONTENTION,
@@ -809,12 +922,12 @@ class AuthService:
         otp_code: str,
         device_fingerprint: str | None = None,
     ) -> SigninVerifyResult:
-        """Verify sign-in OTP; NEVER grants meetup access on SMS alone.
-
-        Issues either:
-        - 'onboarding' session (if backup not yet established)
-        - 'new_device_pending_backup' session (requiring Google or recovery code step-up)
-        """
+        policy = self._require_policy()
+        if policy is None:
+            return SigninVerifyResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.AUTH_POLICY_UNCONFIGURED,
+            )
         parsed = self._hash_phone_safe(phone_e164)
         if parsed is None:
             return SigninVerifyResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.INVALID_PHONE)
@@ -827,7 +940,7 @@ class AuthService:
                 attempt_count = tx.increment_otp_attempt(
                     phone_hash=phone_hash, window_start=window_start
                 )
-                if attempt_count > _OTP_MAX_ATTEMPT_PER_WINDOW:
+                if attempt_count > policy.otp_max_attempt_per_window:
                     return SigninVerifyResult(
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.RATE_LIMITED
                     )
@@ -857,6 +970,8 @@ class AuthService:
                     purpose="new_device",
                     pepper=self._pepper,
                     evaluated_at=now,
+                    otp_length=policy.otp_length,
+                    max_attempts=policy.otp_max_attempts,
                 )
                 if verdict.kind is OtpVerifyKind.REJECTED:
                     tx.increment_otp_attempts(challenge.challenge_id)
@@ -877,6 +992,13 @@ class AuthService:
 
                 backup = tx.get_backup_method(account.account_id)
                 if not account.onboarding_complete or backup is None:
+                    # PR22-R1: invalidate any earlier onboarding sessions when issuing a new one.
+                    tx.revoke_sessions_by_scope(
+                        account_id=account.account_id,
+                        session_scope="onboarding",
+                        keep_session_id=None,
+                        revoked_at=now,
+                    )
                     session, token = self._issue_session(
                         tx,
                         account_id=account.account_id,
@@ -884,6 +1006,7 @@ class AuthService:
                         backup_verified=False,
                         device_fingerprint=device_fingerprint,
                         now=now,
+                        policy=policy,
                     )
                     return SigninVerifyResult(
                         outcome=AuthOutcome.APPLIED,
@@ -902,6 +1025,7 @@ class AuthService:
                     backup_verified=False,
                     device_fingerprint=device_fingerprint,
                     now=now,
+                    policy=policy,
                 )
                 return SigninVerifyResult(
                     outcome=AuthOutcome.APPLIED,
@@ -928,6 +1052,10 @@ class AuthService:
         nonce: str | None = None,
         recovery_code: str | None = None,
     ) -> SimpleAuthResult:
+        if self._require_policy() is None:
+            return SimpleAuthResult(
+                outcome=AuthOutcome.REJECTED, reason=AuthReason.AUTH_POLICY_UNCONFIGURED
+            )
         if session_scope != "new_device_pending_backup":
             return SimpleAuthResult(
                 outcome=AuthOutcome.REJECTED, reason=AuthReason.SESSION_SCOPE_INVALID
@@ -1005,10 +1133,6 @@ class AuthService:
                 reason=AuthReason.PERSISTENCE_UNAVAILABLE,
             )
 
-    # ------------------------------------------------------------------
-    # Restricted recovery & phone replacement
-    # ------------------------------------------------------------------
-
     def start_recovery(
         self,
         *,
@@ -1019,7 +1143,11 @@ class AuthService:
         recovery_code: str | None = None,
         device_fingerprint: str | None = None,
     ) -> RecoveryStartResult:
-        """Start lost-phone recovery using backup factor; issues a strictly restricted session."""
+        policy = self._require_policy()
+        if policy is None:
+            return RecoveryStartResult(
+                outcome=AuthOutcome.REJECTED, reason=AuthReason.AUTH_POLICY_UNCONFIGURED
+            )
         if method == "google":
             if not google_id_token or not nonce:
                 return RecoveryStartResult(
@@ -1060,6 +1188,7 @@ class AuthService:
                         backup_verified=True,
                         device_fingerprint=device_fingerprint,
                         now=now,
+                        policy=policy,
                     )
                     return RecoveryStartResult(
                         outcome=AuthOutcome.APPLIED,
@@ -1113,6 +1242,7 @@ class AuthService:
                         backup_verified=True,
                         device_fingerprint=device_fingerprint,
                         now=now,
+                        policy=policy,
                     )
                     return RecoveryStartResult(
                         outcome=AuthOutcome.APPLIED,
@@ -1135,6 +1265,11 @@ class AuthService:
         session_scope: str,
         new_phone_e164: str,
     ) -> OtpRequestResult:
+        policy = self._require_policy()
+        if policy is None:
+            return OtpRequestResult(
+                outcome=AuthOutcome.REJECTED, reason=AuthReason.AUTH_POLICY_UNCONFIGURED
+            )
         if session_scope != "recovery_restricted":
             return OtpRequestResult(
                 outcome=AuthOutcome.REJECTED, reason=AuthReason.SESSION_SCOPE_INVALID
@@ -1143,13 +1278,23 @@ class AuthService:
         if parsed is None:
             return OtpRequestResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.INVALID_PHONE)
         normalized_e164, phone_hash = parsed
-        return self._dispatch_otp(
-            phone_hash=phone_hash,
-            phone_e164=normalized_e164,
-            purpose="phone_replace",
-            account_id=account_id,
-            actually_send=True,
-        )
+        try:
+            with self._uow.write_transaction() as tx:
+                now = tx.read_clock()
+                return self._dispatch_otp_in_tx(
+                    tx,
+                    now=now,
+                    phone_hash=phone_hash,
+                    phone_e164=normalized_e164,
+                    purpose="phone_replace",
+                    account_id=account_id,
+                    policy=policy,
+                )
+        except AuthPersistenceError:
+            return OtpRequestResult(
+                outcome=AuthOutcome.CONTENTION,
+                reason=AuthReason.PERSISTENCE_UNAVAILABLE,
+            )
 
     def complete_phone_replace(
         self,
@@ -1160,6 +1305,11 @@ class AuthService:
         new_phone_e164: str,
         otp_code: str,
     ) -> PhoneReplaceResult:
+        policy = self._require_policy()
+        if policy is None:
+            return PhoneReplaceResult(
+                outcome=AuthOutcome.REJECTED, reason=AuthReason.AUTH_POLICY_UNCONFIGURED
+            )
         if session_scope != "recovery_restricted":
             return PhoneReplaceResult(
                 outcome=AuthOutcome.REJECTED, reason=AuthReason.SESSION_SCOPE_INVALID
@@ -1178,7 +1328,7 @@ class AuthService:
                 attempt_count = tx.increment_otp_attempt(
                     phone_hash=new_phone_hash, window_start=window_start
                 )
-                if attempt_count > _OTP_MAX_ATTEMPT_PER_WINDOW:
+                if attempt_count > policy.otp_max_attempt_per_window:
                     return PhoneReplaceResult(
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.RATE_LIMITED
                     )
@@ -1208,6 +1358,8 @@ class AuthService:
                     purpose="phone_replace",
                     pepper=self._pepper,
                     evaluated_at=now,
+                    otp_length=policy.otp_length,
+                    max_attempts=policy.otp_max_attempts,
                     expected_account_id=account_id,
                 )
                 if verdict.kind is OtpVerifyKind.REJECTED:
@@ -1221,7 +1373,6 @@ class AuthService:
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.OTP_USED
                     )
 
-                # Reject collision cleanly: no silent merging / auto-reassignment
                 existing = tx.find_account_by_phone_hash(new_phone_hash)
                 if existing is not None and existing.account_id != account_id:
                     return PhoneReplaceResult(
@@ -1235,7 +1386,6 @@ class AuthService:
                 tx.revoke_other_sessions(
                     account_id=account_id, keep_session_id=session_id, revoked_at=now
                 )
-                # Rotate session out of recovery_restricted into a fresh full session
                 tx.revoke_session(session_id, now)
                 new_session, new_token = self._issue_session(
                     tx,
@@ -1244,6 +1394,7 @@ class AuthService:
                     backup_verified=True,
                     device_fingerprint=None,
                     now=now,
+                    policy=policy,
                 )
                 return PhoneReplaceResult(
                     outcome=AuthOutcome.APPLIED,
@@ -1261,11 +1412,11 @@ class AuthService:
                 reason=AuthReason.PERSISTENCE_UNAVAILABLE,
             )
 
-    # ------------------------------------------------------------------
-    # Account lifecycle: verify session, logout, revoke, DOB correction, delete
-    # ------------------------------------------------------------------
-
     def verify_session_token(self, bearer_token: str) -> SessionVerifyResult:
+        if self._require_policy() is None:
+            return SessionVerifyResult(
+                outcome=AuthOutcome.CONTENTION, reason=AuthReason.AUTH_POLICY_UNCONFIGURED
+            )
         parts = bearer_token.split(".", 1)
         if len(parts) != 2 or not parts[0] or not parts[1]:
             return SessionVerifyResult(
@@ -1485,14 +1636,15 @@ class AuthService:
             )
 
     def delete_account(self, *, account_id: str, session_scope: str) -> SimpleAuthResult:
-        """Delete the account and cascade private DOB, backups, and sessions."""
+        """Atomically resolve active meetup obligations and delete the account + DOB."""
         if session_scope not in ("full", "onboarding"):
             return SimpleAuthResult(
                 outcome=AuthOutcome.REJECTED, reason=AuthReason.SESSION_SCOPE_INVALID
             )
         try:
             with self._uow.write_transaction() as tx:
-                deleted = tx.delete_account(account_id)
+                now = tx.read_clock()
+                deleted = tx.delete_account_and_resolve_meetups(account_id, now)
                 if not deleted:
                     return SimpleAuthResult(
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.ACCOUNT_NOT_FOUND
@@ -1504,7 +1656,6 @@ class AuthService:
             )
 
     def resolve_public_profile(self, actor_id: str) -> PublicActorProfile | None:
-        """Return only name + calculated age for an account (never DOB/phone/backup)."""
         try:
             uuid.UUID(actor_id)
         except ValueError:
@@ -1524,71 +1675,48 @@ class AuthService:
         except AuthPersistenceError:
             return None
 
-    # ------------------------------------------------------------------
-    # Internal OTP dispatch helper
-    # ------------------------------------------------------------------
-
-    def _dispatch_otp(
+    def _dispatch_otp_in_tx(
         self,
+        tx: AuthTransaction,
         *,
+        now: datetime,
         phone_hash: str,
         phone_e164: str,
         purpose: str,
         account_id: str | None,
-        actually_send: bool,
+        policy: AuthPolicyConfig,
+        already_counted_dispatch: bool = False,
     ) -> OtpRequestResult:
-        try:
-            with self._uow.write_transaction() as tx:
-                now = tx.read_clock()
-                window_start = _otp_window_start(now)
-                dispatch_count = tx.increment_otp_dispatch(
-                    phone_hash=phone_hash, window_start=window_start
-                )
-                if dispatch_count > _OTP_MAX_DISPATCH_PER_WINDOW:
-                    return OtpRequestResult(
-                        outcome=AuthOutcome.REJECTED, reason=AuthReason.RATE_LIMITED
-                    )
-
-                tx.invalidate_otp_challenges(
-                    phone_hash=phone_hash, purpose=purpose, invalidated_at=now
-                )
-                otp_code = generate_otp_code()
-                nonce = generate_nonce()
-                challenge = tx.insert_otp_challenge(
-                    challenge_id=str(uuid.uuid4()),
-                    account_id=account_id,
-                    phone_hash=phone_hash,
-                    purpose=purpose,
-                    otp_hash=hash_otp(otp_code, nonce, self._pepper),
-                    expires_at=otp_expires_at(now),
-                    nonce=nonce,
-                )
-            if not actually_send:
+        if not already_counted_dispatch:
+            window_start = _otp_window_start(now)
+            dispatch_count = tx.increment_otp_dispatch(
+                phone_hash=phone_hash, window_start=window_start
+            )
+            if dispatch_count > policy.otp_max_dispatch_per_window:
                 return OtpRequestResult(
-                    outcome=AuthOutcome.APPLIED,
-                    challenge_id=challenge.challenge_id,
-                    expires_in_seconds=OTP_TTL_SECONDS,
+                    outcome=AuthOutcome.REJECTED, reason=AuthReason.RATE_LIMITED
                 )
-            return self._send_otp_only(
-                phone_e164=phone_e164,
-                otp_code=otp_code,
-                challenge_id=challenge.challenge_id,
-            )
-        except AuthPersistenceError:
-            return OtpRequestResult(
-                outcome=AuthOutcome.CONTENTION,
-                reason=AuthReason.PERSISTENCE_UNAVAILABLE,
-            )
 
-    def _send_otp_only(
-        self, *, phone_e164: str, otp_code: str, challenge_id: str
-    ) -> OtpRequestResult:
+        tx.invalidate_otp_challenges(
+            phone_hash=phone_hash, purpose=purpose, invalidated_at=now
+        )
+        otp_code = generate_otp_code(otp_length=policy.otp_length)
+        nonce = generate_nonce()
+        challenge = tx.insert_otp_challenge(
+            challenge_id=str(uuid.uuid4()),
+            account_id=account_id,
+            phone_hash=phone_hash,
+            purpose=purpose,
+            otp_hash=hash_otp(otp_code, nonce, self._pepper),
+            expires_at=otp_expires_at(now, ttl_seconds=policy.otp_ttl_seconds),
+            nonce=nonce,
+        )
         try:
             self._sms.send_otp(phone_e164=phone_e164, otp_code=otp_code)
             return OtpRequestResult(
                 outcome=AuthOutcome.APPLIED,
-                challenge_id=challenge_id,
-                expires_in_seconds=OTP_TTL_SECONDS,
+                challenge_id=challenge.challenge_id,
+                expires_in_seconds=policy.otp_ttl_seconds,
             )
         except SmsUnavailableError:
             return OtpRequestResult(

@@ -23,6 +23,7 @@ from day_backend.transport.auth import (
 )
 from day_backend.transport.auth_schemas import (
     AccountStatusResponse,
+    AcknowledgeRecoveryCodesRequest,
     AuthNonceRequest,
     AuthNonceResponse,
     BackupSetupResponse,
@@ -74,6 +75,7 @@ def _auth_error(reason: AuthReason | None) -> HTTPException:
         status_code = status.HTTP_404_NOT_FOUND
     elif r in (
         AuthReason.PHONE_ALREADY_REGISTERED,
+        AuthReason.PHONE_ALREADY_VERIFIED,
         AuthReason.GOOGLE_SUB_COLLISION,
         AuthReason.BACKUP_ALREADY_ESTABLISHED,
         AuthReason.OTP_USED,
@@ -86,6 +88,7 @@ def _auth_error(reason: AuthReason | None) -> HTTPException:
         AuthReason.SMS_FAILED,
         AuthReason.GOOGLE_UNAVAILABLE,
         AuthReason.PERSISTENCE_UNAVAILABLE,
+        AuthReason.AUTH_POLICY_UNCONFIGURED,
     ):
         status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     elif r in (
@@ -106,6 +109,7 @@ def _auth_error(reason: AuthReason | None) -> HTTPException:
         AuthReason.INVALID_DISPLAY_NAME: "Display name must be 1 to 100 characters.",
         AuthReason.INVALID_PHONE: "Enter a valid mobile number with country code (E.164).",
         AuthReason.PHONE_ALREADY_REGISTERED: "This phone number is already linked to an existing account.",
+        AuthReason.PHONE_ALREADY_VERIFIED: "A mobile number is already verified for this account.",
         AuthReason.PHONE_NOT_VERIFIED: "Verify your mobile number before establishing a backup method.",
         AuthReason.GOOGLE_SUB_COLLISION: "This Google account is already linked to another Day account.",
         AuthReason.RATE_LIMITED: "Too many verification attempts. Please wait and try again later.",
@@ -123,6 +127,7 @@ def _auth_error(reason: AuthReason | None) -> HTTPException:
         AuthReason.SESSION_SCOPE_INVALID: "This session cannot perform the requested step.",
         AuthReason.BACKUP_ALREADY_ESTABLISHED: "A backup sign-in method is already configured.",
         AuthReason.PERSISTENCE_UNAVAILABLE: "The service is temporarily unavailable.",
+        AuthReason.AUTH_POLICY_UNCONFIGURED: "The service is temporarily unavailable.",
     }
     message = messages.get(r, message)
     return HTTPException(
@@ -334,9 +339,10 @@ def create_auth_router(
     @router.post(
         "/onboarding/backup/recovery-codes/acknowledge",
         response_model=BackupSetupResponse,
-        responses={401: {"model": ErrorEnvelope}, 403: {"model": ErrorEnvelope}, 404: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+        responses={400: {"model": ErrorEnvelope}, 401: {"model": ErrorEnvelope}, 403: {"model": ErrorEnvelope}, 404: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
     )
     def acknowledge_recovery_codes(
+        payload: AcknowledgeRecoveryCodesRequest,
         actor: Annotated[AuthenticatedActor, Depends(_authenticate)],
         svc: Annotated[AuthService, Depends(_require_auth_service)],
     ) -> BackupSetupResponse:
@@ -345,6 +351,7 @@ def create_auth_router(
             account_id=actor.actor_id,
             session_id=actor.session_id,
             session_scope=actor.session_scope,
+            set_id=payload.set_id,
         )
         if res.outcome is not AuthOutcome.APPLIED:
             raise _auth_error(res.reason)

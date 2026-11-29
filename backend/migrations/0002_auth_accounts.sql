@@ -47,9 +47,17 @@ CREATE TABLE recovery_code_sets (
     account_id      uuid        NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
     created_at      timestamptz NOT NULL DEFAULT clock_timestamp(),
     acknowledged    boolean     NOT NULL DEFAULT false,
-    superseded_at   timestamptz NULL,
-    CONSTRAINT uq_recovery_code_sets_active UNIQUE NULLS NOT DISTINCT (account_id, superseded_at)
+    superseded_at   timestamptz NULL
 );
+
+-- At most one active acknowledged recovery set and one pending unacknowledged set per account.
+CREATE UNIQUE INDEX uq_recovery_sets_one_active
+    ON recovery_code_sets (account_id)
+    WHERE acknowledged = true AND superseded_at IS NULL;
+
+CREATE UNIQUE INDEX uq_recovery_sets_one_pending
+    ON recovery_code_sets (account_id)
+    WHERE acknowledged = false AND superseded_at IS NULL;
 
 CREATE TABLE recovery_codes (
     code_id     uuid        PRIMARY KEY DEFAULT gen_random_uuid(),

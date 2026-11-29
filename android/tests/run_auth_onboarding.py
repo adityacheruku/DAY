@@ -156,6 +156,47 @@ class AdbDriver:
         time.sleep(0.4)
 
 
+def _node_height(root: ET.Element, text_fragment: str) -> int | None:
+    for node in root.iter("node"):
+        txt = node.attrib.get("text", "")
+        if text_fragment in txt:
+            x1, y1, x2, y2 = _bounds(node)
+            return y2 - y1
+    return None
+
+
+def set_font_scale_and_wait(
+    drv: AdbDriver,
+    *,
+    anchor_text: str,
+    target_scale: float,
+    tag: str,
+) -> int | None:
+    base_root = drv.dump_xml(f"{tag}_before_scale")
+    base_h = _node_height(base_root, anchor_text)
+    drv.shell("settings", "put", "system", "font_scale", f"{target_scale:.1f}")
+    time.sleep(1.5)
+    if target_scale <= 1.0:
+        drv.wait_for_text(anchor_text, contains=True, timeout_s=10.0)
+        return base_h
+    deadline = time.monotonic() + 10.0
+    last_h = base_h
+    while time.monotonic() < deadline:
+        try:
+            cur_root = drv.dump_xml(f"{tag}_poll")
+        except RuntimeError:
+            time.sleep(0.5)
+            continue
+        cur_h = _node_height(cur_root, anchor_text)
+        if cur_h is not None:
+            last_h = cur_h
+            if base_h is None or cur_h >= int(base_h * 1.35):
+                time.sleep(0.5)
+                return cur_h
+        time.sleep(0.5)
+    return last_h
+
+
 def _find_python_exe() -> str:
     venv_py = BACKEND_ROOT / ".venv" / "Scripts" / "python.exe"
     if venv_py.is_file():
@@ -213,7 +254,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise RuntimeError("dev_slice_server failed healthz check")
 
             drv.run("reverse", f"tcp:{port}", f"tcp:{port}")
-            drv.run("install", "-r", str(apk), timeout=60)
+            drv.run("uninstall", PACKAGE, check=False, timeout=30)
+            drv.run("install", "-r", str(apk), timeout=120)
             drv.shell("am", "force-stop", PACKAGE)
             time.sleep(0.5)
             drv.shell(
@@ -224,18 +266,19 @@ def main(argv: list[str] | None = None) -> int:
             )
 
             # 1. Welcome -> Create account
-            drv.wait_for_text("Create account")
+            drv.wait_for_text("Create account", timeout_s=20.0)
             drv.screenshot("01_welcome")
             drv.tap_text("Create account")
 
             # 2. DOB + 18+ declaration (test 200% font scale!)
             drv.wait_for_text("About you")
-            drv.shell("settings", "put", "system", "font_scale", "2.0")
-            time.sleep(1.0)
+            dob_scaled_h = set_font_scale_and_wait(
+                drv, anchor_text="About you", target_scale=2.0, tag="dob"
+            )
             drv.screenshot("02_dob_200pct")
-            drv.shell("settings", "put", "system", "font_scale", "1.0")
-            time.sleep(1.0)
-            drv.wait_for_text("Display name")
+            set_font_scale_and_wait(
+                drv, anchor_text="Display name", target_scale=1.0, tag="dob_reset"
+            )
 
             drv.enter_text_near("Display name", "Ananya Rao")
             drv.enter_text_near("Date of birth", "1997-04-12")
@@ -265,12 +308,13 @@ def main(argv: list[str] | None = None) -> int:
 
             # 6. Recovery code setup -> 200% scale + explicit acknowledgment
             drv.wait_for_text("Save your recovery codes")
-            drv.shell("settings", "put", "system", "font_scale", "2.0")
-            time.sleep(1.0)
+            rec_scaled_h = set_font_scale_and_wait(
+                drv, anchor_text="Save your recovery codes", target_scale=2.0, tag="recovery"
+            )
             drv.screenshot("05_recovery_codes_200pct")
-            drv.shell("settings", "put", "system", "font_scale", "1.0")
-            time.sleep(1.0)
-            drv.wait_for_text("Save your recovery codes")
+            set_font_scale_and_wait(
+                drv, anchor_text="Save your recovery codes", target_scale=1.0, tag="recovery_reset"
+            )
             drv.swipe_down()
             drv.tap_text("I have saved these recovery codes in a safe place.")
             drv.tap_text("Done")
@@ -319,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"AUTH_ONBOARDING_EMULATOR_PASSED\n"
                 f"APK_SHA256={apk_sha256}\n"
                 f"TALKBACK_BOUND={talkback_bound}\n"
+                f"DOB_SCALED_HEADER_HEIGHT={dob_scaled_h}\n"
+                f"RECOVERY_SCALED_HEADER_HEIGHT={rec_scaled_h}\n"
             )
             (args.out_dir / "summary.txt").write_text(summary, encoding="utf-8")
             print(summary.strip())

@@ -40,8 +40,8 @@ data class StoredAuthSession(
 
 interface SessionStore {
     fun currentSession(): StoredAuthSession?
-    fun saveSession(session: StoredAuthSession)
-    fun clearAuthCredentials()
+    fun saveSession(session: StoredAuthSession): Boolean
+    fun clearAuthCredentials(): Boolean
 }
 
 data class AccountStatus(
@@ -116,6 +116,7 @@ sealed interface AuthFailure {
     data class RateLimited(val message: String) : AuthFailure
     data class Validation(val code: String, val message: String) : AuthFailure
     data class ServerError(val code: String, val message: String) : AuthFailure
+    data class LocalStorageFailure(val message: String, val serverCommitted: Boolean = false) : AuthFailure
 }
 
 sealed interface AuthResult<out T> {
@@ -153,7 +154,7 @@ interface AuthRepository {
     suspend fun issueNonce(purpose: String): AuthResult<String>
     suspend fun linkGoogleBackup(idToken: String, nonce: String): AuthResult<Unit>
     suspend fun generateRecoveryCodes(): AuthResult<RecoveryCodesOutcome>
-    suspend fun acknowledgeRecoveryCodes(): AuthResult<Unit>
+    suspend fun acknowledgeRecoveryCodes(setId: String): AuthResult<Unit>
     suspend fun requestSigninOtp(phoneE164: String): AuthResult<OtpDispatchOutcome>
     suspend fun verifySigninOtp(phoneE164: String, otpCode: String): AuthResult<SigninVerifyOutcome>
     suspend fun verifyNewDeviceBackup(

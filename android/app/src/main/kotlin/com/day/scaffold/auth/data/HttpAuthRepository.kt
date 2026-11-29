@@ -66,14 +66,22 @@ class HttpAuthRepository(
         }
         if (res is AuthResult.Success) {
             val base = sessionStore.currentSession()?.baseUrl.orEmpty()
-            sessionStore.saveSession(
-                StoredAuthSession(
-                    baseUrl = base,
-                    sessionToken = res.value.sessionToken,
-                    accountId = res.value.accountId,
-                    sessionId = res.value.sessionId,
+            if (!sessionStore.saveSession(
+                    StoredAuthSession(
+                        baseUrl = base,
+                        sessionToken = res.value.sessionToken,
+                        accountId = res.value.accountId,
+                        sessionId = res.value.sessionId,
+                    )
                 )
-            )
+            ) {
+                return AuthResult.Failure(
+                    AuthFailure.LocalStorageFailure(
+                        "Signed in on server, but encrypted storage failed to save your session. Please retry.",
+                        serverCommitted = true,
+                    )
+                )
+            }
         }
         return res
     }
@@ -136,12 +144,12 @@ class HttpAuthRepository(
             )
         }
 
-    override suspend fun acknowledgeRecoveryCodes(): AuthResult<Unit> =
+    override suspend fun acknowledgeRecoveryCodes(setId: String): AuthResult<Unit> =
         execute(
             "POST",
             "/auth/v1/onboarding/backup/recovery-codes/acknowledge",
             requireToken = true,
-            payload = emptyMap(),
+            payload = mapOf("set_id" to setId),
         ) { Unit }
 
     override suspend fun requestSigninOtp(phoneE164: String): AuthResult<OtpDispatchOutcome> =
@@ -178,14 +186,22 @@ class HttpAuthRepository(
         }
         if (res is AuthResult.Success) {
             val base = sessionStore.currentSession()?.baseUrl.orEmpty()
-            sessionStore.saveSession(
-                StoredAuthSession(
-                    baseUrl = base,
-                    sessionToken = res.value.sessionToken,
-                    accountId = res.value.accountId,
-                    sessionId = res.value.sessionId,
+            if (!sessionStore.saveSession(
+                    StoredAuthSession(
+                        baseUrl = base,
+                        sessionToken = res.value.sessionToken,
+                        accountId = res.value.accountId,
+                        sessionId = res.value.sessionId,
+                    )
                 )
-            )
+            ) {
+                return AuthResult.Failure(
+                    AuthFailure.LocalStorageFailure(
+                        "Signed in on server, but encrypted storage failed to save your session. Please retry.",
+                        serverCommitted = true,
+                    )
+                )
+            }
         }
         return res
     }
@@ -231,14 +247,22 @@ class HttpAuthRepository(
         }
         if (res is AuthResult.Success) {
             val base = sessionStore.currentSession()?.baseUrl.orEmpty()
-            sessionStore.saveSession(
-                StoredAuthSession(
-                    baseUrl = base,
-                    sessionToken = res.value.sessionToken,
-                    accountId = null,
-                    sessionId = res.value.sessionId,
+            if (!sessionStore.saveSession(
+                    StoredAuthSession(
+                        baseUrl = base,
+                        sessionToken = res.value.sessionToken,
+                        accountId = null,
+                        sessionId = res.value.sessionId,
+                    )
                 )
-            )
+            ) {
+                return AuthResult.Failure(
+                    AuthFailure.LocalStorageFailure(
+                        "Recovery session created on server, but failed to persist locally. Please retry.",
+                        serverCommitted = true,
+                    )
+                )
+            }
         }
         return res
     }
@@ -273,14 +297,22 @@ class HttpAuthRepository(
         }
         if (res is AuthResult.Success) {
             val current = sessionStore.currentSession()
-            sessionStore.saveSession(
-                StoredAuthSession(
-                    baseUrl = current?.baseUrl.orEmpty(),
-                    sessionToken = res.value.sessionToken,
-                    accountId = current?.accountId,
-                    sessionId = res.value.sessionId,
+            if (!sessionStore.saveSession(
+                    StoredAuthSession(
+                        baseUrl = current?.baseUrl.orEmpty(),
+                        sessionToken = res.value.sessionToken,
+                        accountId = current?.accountId,
+                        sessionId = res.value.sessionId,
+                    )
                 )
-            )
+            ) {
+                return AuthResult.Failure(
+                    AuthFailure.LocalStorageFailure(
+                        "Phone number updated on server, but failed to save your new session locally. Sign in again.",
+                        serverCommitted = true,
+                    )
+                )
+            }
         }
         return res
     }
@@ -329,14 +361,33 @@ class HttpAuthRepository(
 
     override suspend fun logout(): AuthResult<Unit> {
         val res = execute("POST", "/auth/v1/account/logout", requireToken = true, payload = emptyMap()) { Unit }
-        sessionStore.clearAuthCredentials()
-        return res
+        val serverInvalidated = res is AuthResult.Success ||
+            (res is AuthResult.Failure && res.error is AuthFailure.Unauthorized)
+        if (!serverInvalidated) {
+            return res
+        }
+        if (!sessionStore.clearAuthCredentials()) {
+            return AuthResult.Failure(
+                AuthFailure.LocalStorageFailure(
+                    "Signed out on server, but failed to clear local session credentials. Retry clearing.",
+                    serverCommitted = true,
+                )
+            )
+        }
+        return AuthResult.Success(Unit)
     }
 
     override suspend fun deleteAccount(): AuthResult<Unit> {
         val res = execute("POST", "/auth/v1/account/delete", requireToken = true, payload = emptyMap()) { Unit }
         if (res is AuthResult.Success) {
-            sessionStore.clearAuthCredentials()
+            if (!sessionStore.clearAuthCredentials()) {
+                return AuthResult.Failure(
+                    AuthFailure.LocalStorageFailure(
+                        "Account deleted on server, but failed to clear local credentials.",
+                        serverCommitted = true,
+                    )
+                )
+            }
         }
         return res
     }

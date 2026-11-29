@@ -327,6 +327,12 @@ paths:
       - auth-onboarding
       summary: Acknowledge Recovery Codes
       operationId: acknowledge_recovery_codes_auth_v1_onboarding_backup_recovery_codes_acknowledge_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcknowledgeRecoveryCodesRequest'
+        required: true
       responses:
         '200':
           description: Successful Response
@@ -334,6 +340,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BackupSetupResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '401':
           description: Unauthorized
           content:
@@ -1002,6 +1014,18 @@ components:
       - verification_state
       - access_eligible
       title: AccountStatusResponse
+    AcknowledgeRecoveryCodesRequest:
+      properties:
+        set_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Set Id
+      additionalProperties: false
+      type: object
+      required:
+      - set_id
+      title: AcknowledgeRecoveryCodesRequest
     AuthNonceRequest:
       properties:
         purpose:

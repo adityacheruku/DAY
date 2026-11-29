@@ -44,6 +44,7 @@ data class AuthUiState(
     val resendCooldownSeconds: Int = 0,
 
     // Backup & recovery codes
+    val generatedRecoverySetId: String? = null,
     val generatedRecoveryCodes: List<String> = emptyList(),
     val recoveryCodesAcknowledged: Boolean = false,
     val expectedBackupMethod: BackupMethod? = null,
@@ -426,6 +427,7 @@ class AuthController(
             it.copy(
                 isBusy = true,
                 errorMessage = null,
+                generatedRecoverySetId = null,
                 generatedRecoveryCodes = emptyList(),
                 recoveryCodesAcknowledged = false,
             )
@@ -435,6 +437,7 @@ class AuthController(
                 is AuthResult.Success -> _uiState.update {
                     it.copy(
                         stage = AuthStage.RECOVERY_CODE_SETUP,
+                        generatedRecoverySetId = res.value.setId,
                         generatedRecoveryCodes = res.value.codes,
                         recoveryCodesAcknowledged = false,
                         isBusy = false,
@@ -479,7 +482,15 @@ class AuthController(
     }
 
     fun acknowledgeRecoveryCodesDone() {
-        if (!_uiState.value.recoveryCodesAcknowledged) {
+        val state = _uiState.value
+        val setId = state.generatedRecoverySetId
+        if (setId.isNullOrBlank()) {
+            _uiState.update {
+                it.copy(errorMessage = "Generate your recovery codes before confirming.")
+            }
+            return
+        }
+        if (!state.recoveryCodesAcknowledged) {
             _uiState.update {
                 it.copy(errorMessage = "Confirm you have saved your recovery codes before continuing.")
             }
@@ -487,7 +498,7 @@ class AuthController(
         }
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
-            when (val res = repository.acknowledgeRecoveryCodes()) {
+            when (val res = repository.acknowledgeRecoveryCodes(setId)) {
                 is AuthResult.Success -> refreshStatusAndEnterMeetups()
                 is AuthResult.Failure -> _uiState.update {
                     it.copy(isBusy = false, errorMessage = failureMessage(res.error))
@@ -752,12 +763,21 @@ class AuthController(
     }
 
     fun logout() {
-        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        _uiState.update { it.copy(isBusy = true, errorMessage = null, infoBanner = null) }
         scope.launch {
-            repository.logout()
-            sessionStore.clearAuthCredentials()
-            _uiState.update {
-                AuthUiState(stage = AuthStage.WELCOME, isBusy = false)
+            when (val res = repository.logout()) {
+                is AuthResult.Success -> {
+                    _uiState.update {
+                        AuthUiState(stage = AuthStage.WELCOME, isBusy = false, infoBanner = "Signed out.")
+                    }
+                }
+                is AuthResult.Failure -> _uiState.update {
+                    val msg = when (val err = res.error) {
+                        is AuthFailure.LocalStorageFailure -> err.message
+                        else -> "Could not sign out on server: ${failureMessage(err)}. You remain signed in on this device."
+                    }
+                    it.copy(isBusy = false, errorMessage = msg)
+                }
             }
         }
     }
@@ -767,8 +787,16 @@ class AuthController(
         scope.launch {
             when (val res = repository.deleteAccount()) {
                 is AuthResult.Success -> {
-                    sessionStore.clearAuthCredentials()
-                    _uiState.update { AuthUiState(stage = AuthStage.WELCOME, isBusy = false, infoBanner = "Account deleted.") }
+                    if (!sessionStore.clearAuthCredentials()) {
+                        _uiState.update {
+                            it.copy(
+                                isBusy = false,
+                                errorMessage = "Account deleted on server, but local credentials could not be cleared cleanly.",
+                            )
+                        }
+                    } else {
+                        _uiState.update { AuthUiState(stage = AuthStage.WELCOME, isBusy = false, infoBanner = "Account deleted.") }
+                    }
                 }
                 is AuthResult.Failure -> _uiState.update {
                     it.copy(isBusy = false, errorMessage = failureMessage(res.error))
@@ -819,5 +847,6 @@ class AuthController(
         is AuthFailure.RateLimited -> failure.message
         is AuthFailure.Validation -> failure.message
         is AuthFailure.ServerError -> failure.message
+        is AuthFailure.LocalStorageFailure -> failure.message
     }
 }

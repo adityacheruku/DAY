@@ -14,6 +14,7 @@ import com.day.scaffold.meetup.domain.InMemoryUnresolvedWithdrawalStore
 import com.day.scaffold.meetup.domain.MeetupFailure
 import com.day.scaffold.meetup.domain.MeetupResult
 import com.day.scaffold.meetup.domain.ParticipationStatus
+import com.day.scaffold.meetup.domain.unresolvedWithdrawalKey
 import com.day.scaffold.meetup.ui.MeetupController
 import com.day.scaffold.meetup.ui.MeetupUiState
 import kotlinx.coroutines.CompletableDeferred
@@ -532,6 +533,132 @@ class MeetupControllerTest {
             ctrl.confirmWithdrawal("plan-1")
             awaitState(ctrl) { !it.isSubmittingAction && it.meetups.first().status == ParticipationStatus.UNKNOWN_RESULT }
             assertTrue(ctrl.uiState.value.meetups.first().hasUnresolvedWithdrawal)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `account switch discards in-flight responses from prior account`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val gateAccountAList = CompletableDeferred<Unit>()
+            val gateAccountADetail = CompletableDeferred<Unit>()
+            val summaryA = MeetupSummary(
+                planId = "plan-a-private",
+                title = "Account A Plan",
+                venue = "Hall A",
+                dateTimeLabel = "6 Dec 2026 · 7:30 PM",
+                capacity = 4,
+                approvedCount = 0,
+                placesAvailable = 4,
+                derivedLifecycle = DerivedPlanLifecycle.UPCOMING,
+                organizerName = "Mira",
+                organizerAge = 30,
+                version = 5,
+                myRequestId = "req-a-1",
+                status = ParticipationStatus.APPROVED,
+            )
+            val summaryB = summaryA.copy(
+                planId = "plan-b-clean",
+                title = "Account B Plan",
+                status = ParticipationStatus.NO_REQUEST,
+                myRequestId = null,
+                version = 1,
+            )
+
+            var activeRepoAccount = "A"
+            val fakeRepo = object : MeetupRepository {
+                override suspend fun fetchMeetups(): MeetupResult<List<MeetupSummary>> =
+                    if (activeRepoAccount == "A") {
+                        gateAccountAList.await()
+                        MeetupResult.Success(listOf(summaryA))
+                    } else {
+                        MeetupResult.Success(listOf(summaryB))
+                    }
+
+                override suspend fun fetchMeetupDetail(planId: String): MeetupResult<MeetupSummary> =
+                    if (planId == "plan-a-private") {
+                        gateAccountADetail.await()
+                        MeetupResult.Success(summaryA)
+                    } else {
+                        MeetupResult.Success(summaryB)
+                    }
+
+                override suspend fun expressInterest(planId: String) =
+                    MeetupResult.Failure(MeetupFailure.Offline("unused"))
+
+                override suspend fun withdrawRequest(planId: String, requestId: String) =
+                    MeetupResult.Failure(MeetupFailure.Offline("unused"))
+
+                override suspend fun checkLatestRequestStatus(planId: String) =
+                    MeetupResult.Failure(MeetupFailure.Offline("unused"))
+            }
+
+            val ctrl = MeetupController(fakeRepo, scope, accountId = "acc-A")
+            ctrl.loadMeetups()
+            ctrl.openMeetup("plan-a-private")
+            Thread.sleep(40)
+
+            // Account A signs out and Account B signs in BEFORE Account A's slow responses complete
+            activeRepoAccount = "B"
+            ctrl.resetForSignedOutAccount()
+            ctrl.setAuthenticatedAccount("acc-B", "Vikram", 29)
+            ctrl.loadMeetups()
+            awaitState(ctrl) { !it.isLoading && it.meetups.size == 1 }
+            assertEquals("plan-b-clean", ctrl.uiState.value.meetups.single().planId)
+
+            // Delayed Account A responses arrive now -> MUST be discarded cleanly!
+            gateAccountAList.complete(Unit)
+            gateAccountADetail.complete(Unit)
+            Thread.sleep(80)
+
+            val finalMeetups = ctrl.uiState.value.meetups
+            assertEquals(1, finalMeetups.size)
+            assertEquals("plan-b-clean", finalMeetups.single().planId)
+            assertFalse(finalMeetups.any { it.planId == "plan-a-private" })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `legacy unscoped withdrawal key keeps guard after upgrade and clears on terminal state`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val legacyKey = unresolvedWithdrawalKey("plan-1", "req-legacy", accountId = null)
+            val store = InMemoryUnresolvedWithdrawalStore()
+            store.markUnresolved(legacyKey)
+
+            var statusOnServer = "pending"
+            responder = { method, path ->
+                val reqStatus = """{"plan_id":"plan-1","title":"Comet","venue":"Hall","starts_at":"2026-12-06T14:00:00Z","theatre_timezone":"Asia/Kolkata","capacity":4,"approved_count":0,"available_seats":4,"derived_status":"upcoming","organizer_name":"Mira","organizer_age":30,"version":2,"my_request":{"request_id":"req-legacy","plan_id":"plan-1","status":"$statusOnServer","decided_at":null,"withdrawn_at":null,"created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"}}"""
+                when {
+                    method == "GET" && path == "/slice/v1/meetups" -> 200 to """{"meetups":[$reqStatus]}"""
+                    method == "GET" && path == "/slice/v1/meetups/plan-1" -> 200 to """{"meetup":$reqStatus}"""
+                    method == "GET" && path == "/slice/v1/meetups/plan-1/my-request" ->
+                        200 to """{"plan_id":"plan-1","capacity":4,"approved_count":0,"available_seats":4,"derived_status":"upcoming","version":2,"request":{"request_id":"req-legacy","plan_id":"plan-1","status":"$statusOnServer","decided_at":null,"withdrawn_at":null,"created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"}}"""
+                    else -> 404 to """{"code":"not_found","message":"Not found"}"""
+                }
+            }
+
+            val ctrl = MeetupController(newRepo(), scope, unresolvedStore = store, accountId = "acc-upgraded")
+            ctrl.loadMeetups()
+            awaitState(ctrl) { !it.isLoading && it.meetups.size == 1 }
+            assertTrue(ctrl.uiState.value.meetups.single().hasUnresolvedWithdrawal)
+
+            // Guard blocks confirmation and re-dispatch despite accountId namespace change
+            ctrl.openWithdrawConfirmation("plan-1")
+            assertFalse(ctrl.uiState.value.showWithdrawConfirmation)
+            ctrl.confirmWithdrawal("plan-1")
+            assertEquals(0, recordedCalls.count { it.second.endsWith("/withdraw") })
+
+            // Terminal status clears the legacy guard key too
+            statusOnServer = "withdrawn"
+            ctrl.checkLatestStatus("plan-1")
+            awaitState(ctrl) { !it.isSubmittingAction && it.meetups.single().status == ParticipationStatus.WITHDRAWN }
+            assertFalse(ctrl.uiState.value.meetups.single().hasUnresolvedWithdrawal)
+            assertFalse(legacyKey in store.unresolvedKeys())
         } finally {
             scope.cancel()
         }

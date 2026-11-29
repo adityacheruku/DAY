@@ -2,11 +2,14 @@ package com.day.scaffold.auth
 
 import com.day.scaffold.auth.data.HttpAuthRepository
 import com.day.scaffold.auth.data.InMemorySessionStore
+import com.day.scaffold.auth.domain.AuthFailure
+import com.day.scaffold.auth.domain.AuthResult
 import com.day.scaffold.auth.domain.AuthStage
 import com.day.scaffold.auth.domain.BackupMethod
 import com.day.scaffold.auth.domain.DobValidation
 import com.day.scaffold.auth.domain.GoogleSignInProvider
 import com.day.scaffold.auth.domain.GoogleSignInResult
+import com.day.scaffold.auth.domain.SessionStore
 import com.day.scaffold.auth.domain.StoredAuthSession
 import com.day.scaffold.auth.ui.AuthController
 import com.day.scaffold.auth.ui.AuthUiState
@@ -151,7 +154,7 @@ class AuthControllerTest {
         try {
             val store = InMemorySessionStore(StoredAuthSession("http://127.0.0.1:$port", ""))
             var acked = false
-            responder = { method, path, _ ->
+            responder = { method, path, body ->
                 when {
                     method == "POST" && path == "/auth/v1/onboarding/start" ->
                         201 to """{"account_id":"acc-1","session_token":"sid.sec","session_id":"sid","calculated_age":27,"next_step":"phone_verification"}"""
@@ -162,8 +165,12 @@ class AuthControllerTest {
                     method == "POST" && path == "/auth/v1/onboarding/backup/recovery-codes/generate" ->
                         200 to """{"set_id":"set-1","recovery_codes":["ABCD-EFGH-JKLM","2345-6789-PQRS"],"acknowledged":false}"""
                     method == "POST" && path == "/auth/v1/onboarding/backup/recovery-codes/acknowledge" -> {
-                        acked = true
-                        200 to """{"method":"recovery_codes","onboarding_complete":true}"""
+                        if (body["set_id"] == "set-1") {
+                            acked = true
+                            200 to """{"method":"recovery_codes","onboarding_complete":true}"""
+                        } else {
+                            404 to """{"code":"no_active_recovery_set","message":"Missing set_id"}"""
+                        }
                     }
                     method == "GET" && path == "/auth/v1/account/status" ->
                         200 to """{"account_id":"acc-1","session_id":"sid","display_name":"Riya","declared_age":27,"mobile_verified":true,"backup_established":$acked,"backup_method":"recovery_codes","backup_verified":$acked,"session_scope":"full","verification_state":"eligible","access_eligible":$acked}"""
@@ -266,6 +273,93 @@ class AuthControllerTest {
             meetupCtrl.resetForSignedOutAccount()
             // Resetting on sign-out MUST NOT wipe Account A's persisted guard
             assertTrue(keyA in guardStore.unresolvedKeys())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `logout preserves local credentials when server revocation fails and clears on 2xx or 401`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val initial = StoredAuthSession("http://127.0.0.1:$port", "sid.secret", "acc-1", "sid")
+            val store = InMemorySessionStore(initial)
+            var logoutStatus = 500
+            responder = { method, path, _ ->
+                when {
+                    method == "GET" && path == "/auth/v1/account/status" ->
+                        200 to """{"account_id":"acc-1","session_id":"sid","display_name":"Riya","declared_age":27,"mobile_verified":true,"backup_established":true,"backup_method":"google","backup_verified":true,"session_scope":"full","verification_state":"eligible","access_eligible":true}"""
+                    method == "GET" && path == "/auth/v1/account/sessions" ->
+                        200 to """{"sessions":[{"session_id":"sid","session_scope":"full","backup_verified":true,"created_at":"2026-06-01T10:00:00Z","expires_at":"2026-09-01T10:00:00Z","is_current":true}]}"""
+                    method == "POST" && path == "/auth/v1/account/logout" ->
+                        if (logoutStatus == 200) 200 to """{"status":"logged_out"}"""
+                        else logoutStatus to """{"code":"server_error","message":"Database offline"}"""
+                    else -> 404 to """{"code":"not_found","message":"Not found"}"""
+                }
+            }
+
+            val ctrl = AuthController(HttpAuthRepository(store), store, scope)
+            ctrl.bootstrap()
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
+            ctrl.openSessionManagement()
+            awaitAuth(ctrl) { it.stage == AuthStage.SESSION_MANAGEMENT && !it.isBusy }
+
+            // Server 500 -> do NOT wipe local credentials, do NOT transition to WELCOME!
+            ctrl.logout()
+            awaitAuth(ctrl) { !it.isBusy && it.errorMessage != null }
+            assertEquals("sid.secret", store.currentSession()?.sessionToken)
+            assertEquals(AuthStage.SESSION_MANAGEMENT, ctrl.uiState.value.stage)
+
+            // Server 200 -> local credentials cleared & WELCOME shown
+            logoutStatus = 200
+            ctrl.logout()
+            awaitAuth(ctrl) { it.stage == AuthStage.WELCOME }
+            assertEquals("", store.currentSession()?.sessionToken)
+
+            // Server 401 on already-expired token -> still clears local credentials cleanly
+            store.saveSession(initial)
+            logoutStatus = 401
+            val directRepo = HttpAuthRepository(store)
+            val res401 = kotlinx.coroutines.runBlocking { directRepo.logout() }
+            assertTrue(res401 is AuthResult.Success)
+            assertEquals("", store.currentSession()?.sessionToken)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `local session store write failure returns controlled failure without throwing`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val failingStore = object : SessionStore {
+                override fun currentSession(): StoredAuthSession? =
+                    StoredAuthSession("http://127.0.0.1:$port", "")
+
+                override fun saveSession(session: StoredAuthSession): Boolean = false
+                override fun clearAuthCredentials(): Boolean = false
+            }
+            responder = { method, path, _ ->
+                when {
+                    method == "POST" && path == "/auth/v1/onboarding/start" ->
+                        201 to """{"account_id":"acc-1","session_token":"sid.sec","session_id":"sid","calculated_age":27,"next_step":"phone_verification"}"""
+                    else -> 404 to """{"code":"not_found","message":"Not found"}"""
+                }
+            }
+
+            val repo = HttpAuthRepository(failingStore)
+            val res = kotlinx.coroutines.runBlocking { repo.startOnboarding("Riya", "1999-01-10", true) }
+            assertTrue(res is AuthResult.Failure && res.error is AuthFailure.LocalStorageFailure)
+
+            val ctrl = AuthController(repo, failingStore, scope)
+            ctrl.bootstrap()
+            ctrl.startCreateAccount()
+            ctrl.updateDisplayName("Riya")
+            ctrl.updateDobInput("1999-01-10")
+            ctrl.updateAdultDeclaration(true)
+            ctrl.submitDobAndDeclaration()
+            awaitAuth(ctrl) { !it.isBusy && it.errorMessage != null }
+            assertEquals(AuthStage.DOB_DECLARATION, ctrl.uiState.value.stage)
         } finally {
             scope.cancel()
         }

@@ -24,7 +24,12 @@ from day_backend.application.auth_ports import (
     RecoveryCodeSetRecord,
     SessionRecord,
 )
-from day_backend.application.auth_services import AuthOutcome, AuthReason, AuthService
+from day_backend.application.auth_services import (
+    AuthOutcome,
+    AuthPolicyConfig,
+    AuthReason,
+    AuthService,
+)
 from day_backend.application.models import StoredPlan, StoredRequest
 from day_backend.application.services import MeetupParticipationService
 from day_backend.domain.auth_core import AgeKind, evaluate_age_declaration
@@ -35,6 +40,15 @@ from day_backend.transport.auth_app import create_auth_app
 
 TEST_PEPPER = b"test-only-auth-pepper-32-bytes!!"
 START = datetime(2030, 6, 15, 18, 30, tzinfo=timezone.utc)
+TEST_AUTH_POLICY = AuthPolicyConfig(
+    otp_length=6,
+    otp_ttl_seconds=600,
+    otp_max_attempts=3,
+    otp_max_dispatch_per_window=3,
+    otp_max_attempt_per_window=10,
+    session_ttl_days=90,
+    nonce_ttl_seconds=300,
+)
 
 
 class _TestSmsProvider:
@@ -122,9 +136,36 @@ class _AuthTx:
         self._st.accounts[account_id] = updated
         return updated
 
-    def delete_account(self, account_id: str) -> bool:
+    def delete_account_and_resolve_meetups(self, account_id: str, deleted_at: datetime) -> bool:
         if account_id not in self._st.accounts:
             return False
+        for pid, plan in list(self._st.plans.items()):
+            if plan.organizer_id == account_id and not plan.cancelled and plan.starts_at > deleted_at:
+                self._st.plans[pid] = replace(
+                    plan,
+                    cancelled=True,
+                    cancelled_at=deleted_at,
+                    version=plan.version + 1,
+                    updated_at=deleted_at,
+                )
+        for rid, req in list(self._st.requests.items()):
+            if req.requester_id == account_id and req.status in (
+                RequestStatus.PENDING,
+                RequestStatus.APPROVED,
+            ):
+                plan = self._st.plans.get(req.plan_id)
+                if plan is not None and not plan.cancelled and plan.starts_at > deleted_at:
+                    self._st.requests[rid] = replace(
+                        req,
+                        status=RequestStatus.WITHDRAWN,
+                        withdrawn_at=deleted_at,
+                        updated_at=deleted_at,
+                    )
+                    self._st.plans[req.plan_id] = replace(
+                        plan,
+                        version=plan.version + 1,
+                        updated_at=deleted_at,
+                    )
         del self._st.accounts[account_id]
         self._st.backups.pop(account_id, None)
         for sub in [k for k, v in self._st.google_links.items() if v[0] == account_id]:
@@ -199,20 +240,41 @@ class _AuthTx:
         self._st.recovery_codes[set_id] = []
         return rec
 
-    def supersede_active_recovery_set(self, *, account_id: str, superseded_at: datetime) -> None:
+    def supersede_unacknowledged_recovery_sets(
+        self, *, account_id: str, superseded_at: datetime
+    ) -> None:
         for sid, s in list(self._st.recovery_sets.items()):
-            if s.account_id == account_id and s.superseded_at is None:
+            if s.account_id == account_id and not s.acknowledged and s.superseded_at is None:
+                self._st.recovery_sets[sid] = replace(s, superseded_at=superseded_at)
+
+    def supersede_other_recovery_sets(
+        self, *, account_id: str, keep_set_id: str, superseded_at: datetime
+    ) -> None:
+        for sid, s in list(self._st.recovery_sets.items()):
+            if s.account_id == account_id and sid != keep_set_id and s.superseded_at is None:
                 self._st.recovery_sets[sid] = replace(s, superseded_at=superseded_at)
 
     def insert_recovery_code(self, *, code_id: str, set_id: str, code_hash: str) -> None:
         self._st.recovery_codes[set_id].append((code_id, code_hash, None))
 
-    def acknowledge_recovery_set(self, set_id: str) -> None:
-        self._st.recovery_sets[set_id] = replace(self._st.recovery_sets[set_id], acknowledged=True)
+    def find_recovery_set_by_id(
+        self, *, account_id: str, set_id: str
+    ) -> RecoveryCodeSetRecord | None:
+        rec = self._st.recovery_sets.get(set_id)
+        if rec is None or rec.account_id != account_id:
+            return None
+        return rec
+
+    def acknowledge_recovery_set(self, set_id: str) -> bool:
+        rec = self._st.recovery_sets.get(set_id)
+        if rec is None or rec.superseded_at is not None:
+            return False
+        self._st.recovery_sets[set_id] = replace(rec, acknowledged=True)
+        return True
 
     def find_active_recovery_set(self, account_id: str) -> RecoveryCodeSetRecord | None:
         for s in reversed(list(self._st.recovery_sets.values())):
-            if s.account_id == account_id and s.superseded_at is None:
+            if s.account_id == account_id and s.acknowledged and s.superseded_at is None:
                 return s
         return None
 
@@ -246,6 +308,26 @@ class _AuthTx:
         count = 0
         for sid, s in list(self._st.sessions.items()):
             if s.account_id == account_id and sid != keep_session_id and s.revoked_at is None:
+                self._st.sessions[sid] = replace(s, revoked_at=revoked_at)
+                count += 1
+        return count
+
+    def revoke_sessions_by_scope(
+        self,
+        *,
+        account_id: str,
+        session_scope: str,
+        keep_session_id: str | None,
+        revoked_at: datetime,
+    ) -> int:
+        count = 0
+        for sid, s in list(self._st.sessions.items()):
+            if (
+                s.account_id == account_id
+                and s.session_scope == session_scope
+                and sid != keep_session_id
+                and s.revoked_at is None
+            ):
                 self._st.sessions[sid] = replace(s, revoked_at=revoked_at)
                 count += 1
         return count
@@ -369,6 +451,7 @@ def _make_client(st: _MemStore | None = None):
     auth_svc = AuthService(
         _AuthUoW(st),
         secret_pepper=TEST_PEPPER,
+        policy=TEST_AUTH_POLICY,
         sms_provider=sms,
         google_verifier=google,
     )
@@ -433,6 +516,11 @@ def test_fail_closed_defaults_when_auth_or_providers_unconfigured() -> None:
     fail_svc = AuthService(_AuthUoW(st), secret_pepper=TEST_PEPPER)
     assert isinstance(fail_svc._sms, FailClosedSmsProvider)
     assert isinstance(fail_svc._google, FailClosedGoogleTokenVerifier)
+    policy_res = fail_svc.start_onboarding(
+        display_name="A", declared_dob=date(1998, 1, 1), adult_declaration_accepted=True
+    )
+    assert policy_res.outcome is AuthOutcome.REJECTED
+    assert policy_res.reason is AuthReason.AUTH_POLICY_UNCONFIGURED
 
 
 def test_dob_age_boundaries_and_leap_day() -> None:
@@ -508,7 +596,7 @@ def test_full_onboarding_to_meetup_journey_and_dob_excluded_from_public_outputs(
 
 
 def test_recovery_code_acknowledgment_single_use_and_regeneration() -> None:
-    client, _, sms = _make_client()
+    client, st, sms = _make_client()
     with client:
         r1 = client.post(
             "/auth/v1/onboarding/start",
@@ -522,24 +610,64 @@ def test_recovery_code_acknowledgment_single_use_and_regeneration() -> None:
         # Generate recovery codes; before acknowledgment, meetup access stays blocked!
         gen1 = client.post("/auth/v1/onboarding/backup/recovery-codes/generate", headers=h)
         assert gen1.status_code == 200
+        set_id1 = gen1.json()["set_id"]
         codes1 = gen1.json()["recovery_codes"]
         assert len(codes1) == 8
         assert gen1.json()["acknowledged"] is False
         assert client.get("/slice/v1/meetups", headers=h).status_code == 403
 
-        # Acknowledge unlocks meetups
-        ack = client.post("/auth/v1/onboarding/backup/recovery-codes/acknowledge", headers=h)
+        # Wrong/unknown set_id cannot acknowledge
+        assert (
+            client.post(
+                "/auth/v1/onboarding/backup/recovery-codes/acknowledge",
+                json={"set_id": "00000000-0000-0000-0000-000000000000"},
+                headers=h,
+            ).status_code
+            == 404
+        )
+
+        # Acknowledge with exact set_id unlocks meetups
+        ack = client.post(
+            "/auth/v1/onboarding/backup/recovery-codes/acknowledge",
+            json={"set_id": set_id1},
+            headers=h,
+        )
         assert ack.status_code == 200
         assert ack.json()["onboarding_complete"] is True
         assert client.get("/slice/v1/meetups", headers=h).status_code == 200
 
-        # Regenerate codes invalidates codes1
+        # PR22-R5: Regenerating codes preserves active codes1 until codes2's set_id is acknowledged!
         gen2 = client.post("/auth/v1/onboarding/backup/recovery-codes/generate", headers=h)
         assert gen2.status_code == 200
+        set_id2 = gen2.json()["set_id"]
         codes2 = gen2.json()["recovery_codes"]
-        client.post("/auth/v1/onboarding/backup/recovery-codes/acknowledge", headers=h)
 
-        # Sign in on new device
+        # While set_id2 is unacknowledged, a new-device sign-in still accepts codes1[-1]
+        client.post("/auth/v1/signin/request-otp", json={"phone_e164": "+919811112222"})
+        si_mid = client.post(
+            "/auth/v1/signin/verify-otp",
+            json={"phone_e164": "+919811112222", "otp_code": sms.last("+919811112222")},
+        )
+        nh_mid = {"Authorization": f"Bearer {si_mid.json()['session_token']}"}
+        assert (
+            client.post(
+                "/auth/v1/signin/new-device/verify-backup",
+                json={"recovery_code": codes1[-1]},
+                headers=nh_mid,
+            ).status_code
+            == 200
+        )
+
+        # Now acknowledge set_id2 -> codes1 is superseded and codes2 becomes active
+        ack2 = client.post(
+            "/auth/v1/onboarding/backup/recovery-codes/acknowledge",
+            json={"set_id": set_id2},
+            headers=h,
+        )
+        assert ack2.status_code == 200
+
+        # Sign in on new device (advance past 1h OTP dispatch rate window)
+        st.now = st.now + timedelta(hours=1)
         client.post("/auth/v1/signin/request-otp", json={"phone_e164": "+919811112222"})
         si = client.post(
             "/auth/v1/signin/verify-otp",
@@ -621,12 +749,22 @@ def test_otp_expiry_replay_purpose_mismatch_and_non_resetting_rate_limit() -> No
         assert exp.status_code == 400
         assert exp.json()["code"] == "otp_expired"
 
-        # Advance past 1-hour rate window -> fresh OTP works once, replay fails
+        # Advance past 1-hour rate window -> fresh OTP works once, replay blocked (phone_already_verified)
         st.now = st.now + timedelta(hours=1)
         assert client.post("/auth/v1/onboarding/phone/request-otp", json={"phone_e164": phone}, headers=h).status_code == 200
         good_otp = sms.last(phone)
         assert client.post("/auth/v1/onboarding/phone/verify-otp", json={"phone_e164": phone, "otp_code": good_otp}, headers=h).status_code == 200
-        assert client.post("/auth/v1/onboarding/phone/verify-otp", json={"phone_e164": phone, "otp_code": good_otp}, headers=h).status_code == 400
+        replay = client.post("/auth/v1/onboarding/phone/verify-otp", json={"phone_e164": phone, "otp_code": good_otp}, headers=h)
+        assert replay.status_code == 409
+        assert replay.json()["code"] == "phone_already_verified"
+
+        # Single-use OTP replay on signin returns 400 otp_mismatch (latest unused cleared)
+        assert client.post("/auth/v1/signin/request-otp", json={"phone_e164": phone}).status_code == 200
+        si_otp = sms.last(phone)
+        assert client.post("/auth/v1/signin/verify-otp", json={"phone_e164": phone, "otp_code": si_otp}).status_code == 200
+        si_replay = client.post("/auth/v1/signin/verify-otp", json={"phone_e164": phone, "otp_code": si_otp})
+        assert si_replay.status_code == 400
+        assert si_replay.json()["code"] == "otp_mismatch"
 
 
 def test_account_collisions_no_silent_merge_and_restricted_recovery() -> None:
@@ -742,3 +880,143 @@ def test_session_revocation_cross_account_isolation_dob_correction_and_delete() 
         # Account deletion deletes account and invalidates session
         assert client.post("/auth/v1/account/delete", headers=hb).status_code == 200
         assert client.get("/slice/v1/meetups", headers=hb).status_code == 401
+
+
+def test_retained_onboarding_session_cannot_bypass_backup_or_replace_verified_phone() -> None:
+    """PR22-R1: completing backup revokes retained onboarding sessions & verified phone is locked."""
+    client, st, sms = _make_client()
+    phone = "+919844400001"
+    with client:
+        r1 = client.post(
+            "/auth/v1/onboarding/start",
+            json={"display_name": "Neha", "declared_dob": "1996-09-10", "adult_declaration_accepted": True},
+        )
+        assert r1.status_code == 201
+        tok_onboard_1 = r1.json()["session_token"]
+        h1 = {"Authorization": f"Bearer {tok_onboard_1}"}
+
+        assert client.post("/auth/v1/onboarding/phone/request-otp", json={"phone_e164": phone}, headers=h1).status_code == 200
+        assert (
+            client.post(
+                "/auth/v1/onboarding/phone/verify-otp",
+                json={"phone_e164": phone, "otp_code": sms.last(phone)},
+                headers=h1,
+            ).status_code
+            == 200
+        )
+
+        # Already-verified onboarding account cannot swap phone via onboarding endpoint
+        re_otp = client.post("/auth/v1/onboarding/phone/request-otp", json={"phone_e164": "+919844400099"}, headers=h1)
+        assert re_otp.status_code == 409
+        assert re_otp.json()["code"] == "phone_already_verified"
+
+        # Second SMS signin BEFORE backup creates a second onboarding session
+        assert client.post("/auth/v1/signin/request-otp", json={"phone_e164": phone}).status_code == 200
+        si_early = client.post(
+            "/auth/v1/signin/verify-otp",
+            json={"phone_e164": phone, "otp_code": sms.last(phone)},
+        )
+        assert si_early.status_code == 200
+        assert si_early.json()["next_step"] == "backup_setup"
+        assert si_early.json()["backup_verification_required"] is False
+        h2 = {"Authorization": f"Bearer {si_early.json()['session_token']}"}
+        assert client.get("/auth/v1/account/status", headers=h2).json()["session_scope"] == "onboarding"
+        # Issuing a new onboarding session revokes the prior onboarding session (h1) immediately
+        assert len([s for s in st.sessions.values() if s.revoked_at is None]) == 1
+        assert client.get("/auth/v1/account/status", headers=h1).status_code == 401
+        assert client.post("/auth/v1/onboarding/backup/recovery-codes/generate", headers=h1).status_code == 401
+
+        # Active onboarding session (h2) generates & acknowledges recovery codes; h1 stays revoked
+        gen = client.post("/auth/v1/onboarding/backup/recovery-codes/generate", headers=h2).json()
+        ack = client.post(
+            "/auth/v1/onboarding/backup/recovery-codes/acknowledge",
+            json={"set_id": gen["set_id"]},
+            headers=h2,
+        )
+        assert ack.status_code == 200
+        assert client.get("/auth/v1/account/status", headers=h1).status_code == 401
+        # Even regenerating & calling acknowledge with onboarding scope after completion fails 403 session_scope_invalid
+        gen_post = client.post("/auth/v1/onboarding/backup/recovery-codes/generate", headers=h2).json()
+        account_id = client.get("/auth/v1/account/status", headers=h2).json()["account_id"]
+        st.sessions["retained-onboard-probe"] = replace(
+            next(iter(st.sessions.values())),
+            session_id="retained-onboard-probe",
+            session_scope="onboarding",
+            backup_verified=False,
+            revoked_at=None,
+        )
+        svc = AuthService(_AuthUoW(st), secret_pepper=TEST_PEPPER, policy=TEST_AUTH_POLICY, sms_provider=sms, google_verifier=_TestGoogleVerifier())
+        late_ack = svc.acknowledge_recovery_codes(
+            account_id=account_id,
+            session_id="retained-onboard-probe",
+            session_scope="onboarding",
+            set_id=gen_post["set_id"],
+        )
+        assert late_ack.outcome is AuthOutcome.REJECTED
+        assert late_ack.reason is AuthReason.SESSION_SCOPE_INVALID
+
+
+def test_account_deletion_resolves_active_meetups_and_requests() -> None:
+    """PR22-R4: deleting an account withdraws active requests & cancels active upcoming plans."""
+    client, st, sms = _make_client()
+    with client:
+        tok_guest = _onboard_with_google(
+            client, sms, name="Guest", dob="1995-04-04", phone="+919855500001", google_sub="sub-guest-r4"
+        )
+        tok_host = _onboard_with_google(
+            client, sms, name="Host", dob="1994-05-05", phone="+919855500002", google_sub="sub-host-r4"
+        )
+        hg = {"Authorization": f"Bearer {tok_guest}"}
+        hh = {"Authorization": f"Bearer {tok_host}"}
+
+        guest_id = client.get("/auth/v1/account/status", headers=hg).json()["account_id"]
+        host_id = client.get("/auth/v1/account/status", headers=hh).json()["account_id"]
+
+        # Provision an upcoming plan hosted by host_id & a past plan hosted by host_id
+        st.plans["host-upcoming"] = StoredPlan(
+            plan_id="host-upcoming",
+            organizer_id=host_id,
+            movie_id="movie-1",
+            theatre_id="theatre-1",
+            theatre_timezone="Asia/Kolkata",
+            starts_at=START,
+            capacity=2,
+            cancelled=False,
+            cancelled_at=None,
+            version=1,
+            created_at=st.now,
+            updated_at=st.now,
+        )
+        st.plans["host-past"] = StoredPlan(
+            plan_id="host-past",
+            organizer_id=host_id,
+            movie_id="movie-2",
+            theatre_id="theatre-1",
+            theatre_timezone="Asia/Kolkata",
+            starts_at=st.now - timedelta(days=1),
+            capacity=2,
+            cancelled=False,
+            cancelled_at=None,
+            version=1,
+            created_at=st.now - timedelta(days=2),
+            updated_at=st.now - timedelta(days=2),
+        )
+
+        # Guest expresses interest in plan-1 (external organizer) and is approved
+        req_resp = client.post("/slice/v1/meetups/plan-1/interest", headers=hg)
+        assert req_resp.status_code == 201
+        req_id = req_resp.json()["request"]["request_id"]
+        st.requests[req_id] = replace(st.requests[req_id], status=RequestStatus.APPROVED, decided_at=st.now)
+        plan1_v_before = st.plans["plan-1"].version
+
+        # Delete guest -> request becomes withdrawn and plan-1 version advances
+        assert client.post("/auth/v1/account/delete", headers=hg).status_code == 200
+        assert st.requests[req_id].status is RequestStatus.WITHDRAWN
+        assert st.requests[req_id].withdrawn_at is not None
+        assert st.plans["plan-1"].version == plan1_v_before + 1
+
+        # Delete host -> upcoming active plan becomes cancelled; past plan stays untouched
+        assert client.post("/auth/v1/account/delete", headers=hh).status_code == 200
+        assert st.plans["host-upcoming"].cancelled is True
+        assert st.plans["host-upcoming"].version == 2
+        assert st.plans["host-past"].cancelled is False

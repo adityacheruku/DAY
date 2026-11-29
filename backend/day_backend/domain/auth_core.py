@@ -18,10 +18,6 @@ from typing import NamedTuple
 
 _E164_RE = re.compile(r"^\+[1-9][0-9]{4,14}$")
 
-# Conservative scaffolding limits; production values require explicit review.
-OTP_LENGTH = 6
-OTP_MAX_ATTEMPTS = 3
-OTP_TTL_SECONDS = 600  # 10 minutes
 RECOVERY_CODE_COUNT = 8
 _RECOVERY_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
@@ -129,9 +125,11 @@ def hash_recovery_code(raw_code: str, pepper: bytes) -> str:
     return hmac_digest(pepper, "recovery_code", normalized)
 
 
-def generate_otp_code() -> str:
-    """Generate a CSPRNG 6-digit OTP string."""
-    return f"{secrets.randbelow(10 ** OTP_LENGTH):0{OTP_LENGTH}d}"
+def generate_otp_code(*, otp_length: int) -> str:
+    """Generate a CSPRNG numeric OTP string of configured length."""
+    if otp_length < 4 or otp_length > 10:
+        raise ValueError("otp_length must be between 4 and 10.")
+    return f"{secrets.randbelow(10 ** otp_length):0{otp_length}d}"
 
 
 def generate_nonce() -> str:
@@ -153,7 +151,9 @@ def generate_recovery_codes() -> list[str]:
     return codes
 
 
-def otp_expires_at(created_at: datetime, ttl_seconds: int = OTP_TTL_SECONDS) -> datetime:
+def otp_expires_at(created_at: datetime, *, ttl_seconds: int) -> datetime:
+    if ttl_seconds <= 0:
+        raise ValueError("ttl_seconds must be positive.")
     return created_at + timedelta(seconds=ttl_seconds)
 
 
@@ -200,8 +200,9 @@ def verify_otp(
     purpose: str,
     pepper: bytes,
     evaluated_at: datetime,
+    otp_length: int,
+    max_attempts: int,
     expected_account_id: str | None = None,
-    max_attempts: int = OTP_MAX_ATTEMPTS,
 ) -> OtpVerification:
     """Evaluate a candidate OTP purely against stored challenge state."""
     if challenge.phone_hash != phone_hash:
@@ -220,7 +221,7 @@ def verify_otp(
         return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.EXHAUSTED)
 
     cleaned = candidate_otp.strip()
-    if len(cleaned) != OTP_LENGTH or not cleaned.isdigit():
+    if len(cleaned) != otp_length or not cleaned.isdigit():
         return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.WRONG_CODE)
 
     expected_hash = hash_otp(cleaned, challenge.nonce, pepper)

@@ -89,6 +89,12 @@ class RecoveryCodesGenerateResponse(BaseModel):
     acknowledged: bool
 
 
+class AcknowledgeRecoveryCodesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    set_id: StrictStr = Field(min_length=1, max_length=128)
+
+
 class SigninVerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

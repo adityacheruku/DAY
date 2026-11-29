@@ -40,7 +40,7 @@ from day_backend.application.auth_ports import (
     RecoveryCodeSetRecord,
     SessionRecord,
 )
-from day_backend.application.auth_services import AuthOutcome, AuthService
+from day_backend.application.auth_services import AuthOutcome, AuthPolicyConfig, AuthService
 from day_backend.application.models import StoredPlan, StoredRequest
 from day_backend.application.services import MeetupParticipationService
 from day_backend.domain.request_transitions import RequestStatus
@@ -348,9 +348,36 @@ class _DevMemoryAuthTx:
         self._st.accounts[account_id] = updated
         return updated
 
-    def delete_account(self, account_id: str) -> bool:
+    def delete_account_and_resolve_meetups(self, account_id: str, deleted_at: datetime) -> bool:
         if account_id not in self._st.accounts:
             return False
+        for pid, plan in list(self._st.plans.items()):
+            if plan.organizer_id == account_id and not plan.cancelled and plan.starts_at > deleted_at:
+                self._st.plans[pid] = replace(
+                    plan,
+                    cancelled=True,
+                    cancelled_at=deleted_at,
+                    version=plan.version + 1,
+                    updated_at=deleted_at,
+                )
+        for rid, req in list(self._st.requests.items()):
+            if req.requester_id == account_id and req.status in (
+                RequestStatus.PENDING,
+                RequestStatus.APPROVED,
+            ):
+                plan = self._st.plans.get(req.plan_id)
+                if plan is not None and not plan.cancelled and plan.starts_at > deleted_at:
+                    self._st.requests[rid] = replace(
+                        req,
+                        status=RequestStatus.WITHDRAWN,
+                        withdrawn_at=deleted_at,
+                        updated_at=deleted_at,
+                    )
+                    self._st.plans[req.plan_id] = replace(
+                        plan,
+                        version=plan.version + 1,
+                        updated_at=deleted_at,
+                    )
         del self._st.accounts[account_id]
         self._st.backups.pop(account_id, None)
         for sub in [k for k, v in self._st.google_links.items() if v[0] == account_id]:
@@ -425,20 +452,41 @@ class _DevMemoryAuthTx:
         self._st.recovery_codes[set_id] = []
         return rec
 
-    def supersede_active_recovery_set(self, *, account_id: str, superseded_at: datetime) -> None:
+    def supersede_unacknowledged_recovery_sets(
+        self, *, account_id: str, superseded_at: datetime
+    ) -> None:
         for sid, s in list(self._st.recovery_sets.items()):
-            if s.account_id == account_id and s.superseded_at is None:
+            if s.account_id == account_id and not s.acknowledged and s.superseded_at is None:
+                self._st.recovery_sets[sid] = replace(s, superseded_at=superseded_at)
+
+    def supersede_other_recovery_sets(
+        self, *, account_id: str, keep_set_id: str, superseded_at: datetime
+    ) -> None:
+        for sid, s in list(self._st.recovery_sets.items()):
+            if s.account_id == account_id and sid != keep_set_id and s.superseded_at is None:
                 self._st.recovery_sets[sid] = replace(s, superseded_at=superseded_at)
 
     def insert_recovery_code(self, *, code_id: str, set_id: str, code_hash: str) -> None:
         self._st.recovery_codes[set_id].append((code_id, code_hash, None))
 
-    def acknowledge_recovery_set(self, set_id: str) -> None:
-        self._st.recovery_sets[set_id] = replace(self._st.recovery_sets[set_id], acknowledged=True)
+    def find_recovery_set_by_id(
+        self, *, account_id: str, set_id: str
+    ) -> RecoveryCodeSetRecord | None:
+        rec = self._st.recovery_sets.get(set_id)
+        if rec is None or rec.account_id != account_id:
+            return None
+        return rec
+
+    def acknowledge_recovery_set(self, set_id: str) -> bool:
+        rec = self._st.recovery_sets.get(set_id)
+        if rec is None or rec.superseded_at is not None:
+            return False
+        self._st.recovery_sets[set_id] = replace(rec, acknowledged=True)
+        return True
 
     def find_active_recovery_set(self, account_id: str) -> RecoveryCodeSetRecord | None:
         for s in reversed(list(self._st.recovery_sets.values())):
-            if s.account_id == account_id and s.superseded_at is None:
+            if s.account_id == account_id and s.acknowledged and s.superseded_at is None:
                 return s
         return None
 
@@ -473,6 +521,26 @@ class _DevMemoryAuthTx:
         count = 0
         for sid, s in list(self._st.sessions.items()):
             if s.account_id == account_id and sid != keep_session_id and s.revoked_at is None:
+                self._st.sessions[sid] = replace(s, revoked_at=revoked_at)
+                count += 1
+        return count
+
+    def revoke_sessions_by_scope(
+        self,
+        *,
+        account_id: str,
+        session_scope: str,
+        keep_session_id: str | None,
+        revoked_at: datetime,
+    ) -> int:
+        count = 0
+        for sid, s in list(self._st.sessions.items()):
+            if (
+                s.account_id == account_id
+                and s.session_scope == session_scope
+                and sid != keep_session_id
+                and s.revoked_at is None
+            ):
                 self._st.sessions[sid] = replace(s, revoked_at=revoked_at)
                 count += 1
         return count
@@ -541,6 +609,17 @@ def build_dev_actors() -> dict[str, AuthenticatedActor]:
     }
 
 
+DEV_AUTH_POLICY = AuthPolicyConfig(
+    otp_length=6,
+    otp_ttl_seconds=600,
+    otp_max_attempts=3,
+    otp_max_dispatch_per_window=3,
+    otp_max_attempt_per_window=10,
+    session_ttl_days=90,
+    nonce_ttl_seconds=300,
+)
+
+
 def _build_dev_app(*, dsn: str | None, in_memory: bool, session_file: Path | None):
     actors = build_dev_actors()
     dev_router = APIRouter(prefix="/dev-only", tags=["dev-only-fixture"])
@@ -557,6 +636,7 @@ def _build_dev_app(*, dsn: str | None, in_memory: bool, session_file: Path | Non
         auth_service = AuthService(
             _DevMemoryAuthUoW(mem_state),
             secret_pepper=dev_pepper,
+            policy=DEV_AUTH_POLICY,
             sms_provider=sms_provider,
             google_verifier=google_verifier,
         )
@@ -610,6 +690,7 @@ def _build_dev_app(*, dsn: str | None, in_memory: bool, session_file: Path | Non
         auth_service = AuthService(
             PgAuthUnitOfWork(connect),
             secret_pepper=dev_pepper,
+            policy=DEV_AUTH_POLICY,
             sms_provider=sms_provider,
             google_verifier=google_verifier,
         )
