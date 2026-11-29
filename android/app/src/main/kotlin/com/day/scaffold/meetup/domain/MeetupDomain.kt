@@ -134,5 +134,11 @@ class InMemoryUnresolvedWithdrawalStore : UnresolvedWithdrawalStore {
     }
 }
 
-fun unresolvedWithdrawalKey(planId: String, requestId: String?): String =
-    if (requestId.isNullOrBlank()) planId else "$planId::$requestId"
+fun unresolvedWithdrawalKey(
+    planId: String,
+    requestId: String?,
+    accountId: String? = null,
+): String {
+    val base = if (requestId.isNullOrBlank()) planId else "$planId::$requestId"
+    return if (accountId.isNullOrBlank()) base else "$accountId::$base"
+}

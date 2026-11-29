@@ -48,7 +48,10 @@ class MeetupController(
     profileName: String = "Aarav Mehta",
     profileAge: Int = 28,
     private val unresolvedStore: UnresolvedWithdrawalStore = InMemoryUnresolvedWithdrawalStore(),
+    accountId: String? = null,
 ) {
+    @Volatile
+    private var currentAccountId: String? = accountId
     private val seqGenerator = AtomicLong(0L)
     private val orderLock = Any()
     private var latestListSeq = 0L
@@ -59,6 +62,32 @@ class MeetupController(
         MeetupUiState(profileName = profileName, profileAge = profileAge)
     )
     val uiState: StateFlow<MeetupUiState> = _uiState.asStateFlow()
+
+    fun setAuthenticatedAccount(accountId: String?, profileName: String, profileAge: Int) {
+        synchronized(orderLock) {
+            currentAccountId = accountId
+        }
+        _uiState.update {
+            it.copy(
+                profileName = profileName,
+                profileAge = profileAge,
+                accessBlocked = null,
+            )
+        }
+    }
+
+    fun resetForSignedOutAccount() {
+        synchronized(orderLock) {
+            currentAccountId = null
+            latestListSeq = seqGenerator.incrementAndGet()
+            latestAccessSeq = latestListSeq
+            latestPlanSeq.clear()
+        }
+        // Never calls unresolvedStore.clearAll() — preserves per-account durable guards!
+        _uiState.update {
+            MeetupUiState(isLoading = false)
+        }
+    }
 
     fun loadMeetups() {
         val seq = nextListSeq()
@@ -162,7 +191,7 @@ class MeetupController(
             return
         }
         val requestId = target.myRequestId
-        val opKey = unresolvedWithdrawalKey(planId, requestId)
+        val opKey = unresolvedWithdrawalKey(planId, requestId, currentAccountId)
         val alreadyPersistedUnresolved = opKey in unresolvedStore.unresolvedKeys()
         if (state.isSubmittingAction ||
             target.hasUnresolvedWithdrawal ||
@@ -504,7 +533,7 @@ class MeetupController(
         item: MeetupSummary,
         persistedKeys: Set<String>,
     ): MeetupSummary {
-        val opKey = unresolvedWithdrawalKey(item.planId, item.myRequestId)
+        val opKey = unresolvedWithdrawalKey(item.planId, item.myRequestId, currentAccountId)
         val isTerminal = isTerminalStatus(item.status)
         if (isTerminal) {
             unresolvedStore.clear(opKey)
