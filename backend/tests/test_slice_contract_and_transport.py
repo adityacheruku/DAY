@@ -404,7 +404,7 @@ def test_strict_capacity_and_bounded_version_header_reject_without_mutation() ->
             assert resp.json()["code"] == "validation_error"
             assert st.plans["plan-1"] == before
 
-        for bad_version in ("0", "-1", "+1", "abc", "9" * 4301, "99999999999"):
+        for bad_version in ("0", "-1", "+1", "abc", "9" * 4301, "9223372036854775808"):
             resize_resp = client.patch(
                 "/slice/v1/organizer/meetups/plan-1/capacity",
                 json={"capacity": 4},
@@ -422,6 +422,32 @@ def test_strict_capacity_and_bounded_version_header_reject_without_mutation() ->
             assert cancel_resp.json()["code"] == "invalid_plan_version"
             assert st.plans["plan-1"] == before
 
+
+
+def test_matching_bigint_plan_versions_can_resize_and_cancel() -> None:
+    st = _MemState()
+    large_version = 2_147_483_648
+    st.plans["plan-1"] = replace(st.plans["plan-1"], version=large_version)
+    app = create_slice_app(
+        service=MeetupParticipationService(_UoW(st)),
+        access_boundary=_TestAuthBoundary(_actors()),
+    )
+    with TestClient(app) as client:
+        resized = client.patch(
+            "/slice/v1/organizer/meetups/plan-1/capacity",
+            json={"capacity": 4},
+            headers={"Authorization": "Bearer tok-org", "If-Plan-Version": str(large_version)},
+        )
+        assert resized.status_code == 200
+        assert resized.json()["plan_version"] == large_version + 1
+        assert st.plans["plan-1"].capacity == 4
+        cancelled = client.post(
+            "/slice/v1/organizer/meetups/plan-1/cancel",
+            headers={"Authorization": "Bearer tok-org", "If-Plan-Version": str(large_version + 1)},
+        )
+        assert cancelled.status_code == 200
+        assert cancelled.json()["plan_version"] == large_version + 2
+        assert st.plans["plan-1"].cancelled is True
 
 def _parse_scalar(raw: str) -> object:
     if raw == "{}":

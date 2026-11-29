@@ -46,7 +46,7 @@ data class MeetupSummary(
     val derivedLifecycle: DerivedPlanLifecycle,
     val organizerName: String,
     val organizerAge: Int,
-    val version: Int,
+    val version: Long,
     val myRequestId: String?,
     val status: ParticipationStatus,
     val hasUnresolvedWithdrawal: Boolean = false,
@@ -112,6 +112,7 @@ interface MeetupRepository {
 
 interface UnresolvedWithdrawalStore {
     fun unresolvedKeys(): Set<String>
+    /** Throws if the configured store cannot confirm saving the guard. */
     fun markUnresolved(key: String)
     fun clear(key: String)
 }

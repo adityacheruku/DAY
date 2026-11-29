@@ -217,7 +217,7 @@ class HttpMeetupRepository(
             throw MalformedResponseException("invalid mutation outcome: $outcome")
         }
         parseRequestRecord(requireObject(body, "request"))
-        requireInt(body, "plan_version")
+        requireVersion(body, "plan_version")
         requireInt(body, "approved_count")
         requireInt(body, "available_seats")
     }
@@ -228,7 +228,7 @@ class HttpMeetupRepository(
         requireInt(body, "approved_count")
         requireInt(body, "available_seats")
         parseDerivedLifecycle(body["derived_status"])
-        requireInt(body, "version")
+        requireVersion(body, "version")
         val reqObj = optionalObject(body, "request")
         if (reqObj != null) {
             parseRequestRecord(reqObj)
@@ -263,7 +263,7 @@ class HttpMeetupRepository(
             derivedLifecycle = derived,
             organizerName = requireString(raw, "organizer_name"),
             organizerAge = requireInt(raw, "organizer_age"),
-            version = requireInt(raw, "version"),
+            version = requireVersion(raw, "version"),
             myRequestId = parsedReq?.first,
             status = parsedReq?.second ?: ParticipationStatus.NO_REQUEST,
         )
@@ -344,6 +344,16 @@ class HttpMeetupRepository(
         val value = map[key] ?: return null
         return value as? String
             ?: throw MalformedResponseException("invalid optional string '$key'")
+    }
+
+    private fun requireVersion(map: Map<String, Any?>, key: String): Long {
+        val version = when (val value = map[key]) {
+            is Long -> value
+            is Int -> value.toLong()
+            else -> throw MalformedResponseException("missing or invalid integer '$key'")
+        }
+        if (version < 1) throw MalformedResponseException("invalid version '$key'")
+        return version
     }
 
     private fun requireInt(map: Map<String, Any?>, key: String): Int {

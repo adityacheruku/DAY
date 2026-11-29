@@ -8,13 +8,13 @@ import com.day.scaffold.meetup.domain.UnresolvedWithdrawalStore
  * SharedPreferences-backed durable store preserving unresolved withdrawal
  * operation keys across Activity recreation and process restart.
  */
-class SharedPrefsUnresolvedWithdrawalStore(
-    context: Context,
-    prefsName: String = DEFAULT_PREFS_NAME,
+class SharedPrefsUnresolvedWithdrawalStore internal constructor(
+    private val prefs: SharedPreferences,
 ) : UnresolvedWithdrawalStore {
 
-    private val prefs: SharedPreferences =
+    constructor(context: Context, prefsName: String = DEFAULT_PREFS_NAME) : this(
         context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+    )
 
     @Synchronized
     override fun unresolvedKeys(): Set<String> =
@@ -23,7 +23,9 @@ class SharedPrefsUnresolvedWithdrawalStore(
     @Synchronized
     override fun markUnresolved(key: String) {
         val updated = unresolvedKeys().toMutableSet().apply { add(key) }
-        prefs.edit().putStringSet(KEY_UNRESOLVED, updated).commit()
+        check(prefs.edit().putStringSet(KEY_UNRESOLVED, updated).commit()) {
+            "Could not save withdrawal safety state."
+        }
     }
 
     @Synchronized

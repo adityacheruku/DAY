@@ -104,8 +104,8 @@ def _to_meetup_payload(
     )
 
 
-_MAX_PLAN_VERSION_DIGITS = 10
-_MAX_PLAN_VERSION_INT32 = 2_147_483_647
+_MAX_PLAN_VERSION_DIGITS = 19
+_MAX_PLAN_VERSION_BIGINT = 9_223_372_036_854_775_807
 
 
 def _parse_if_plan_version(raw: str | None) -> int:
@@ -131,7 +131,7 @@ def _parse_if_plan_version(raw: str | None) -> int:
             ).model_dump(),
         )
     value = int(text)
-    if value < 1 or value > _MAX_PLAN_VERSION_INT32:
+    if value < 1 or value > _MAX_PLAN_VERSION_BIGINT:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=ErrorEnvelope(

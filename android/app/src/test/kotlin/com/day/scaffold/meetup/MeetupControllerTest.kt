@@ -1,8 +1,15 @@
 package com.day.scaffold.meetup
 
 import com.day.scaffold.meetup.data.HttpMeetupRepository
+import com.day.scaffold.meetup.data.SharedPrefsUnresolvedWithdrawalStore
+import android.content.SharedPreferences
+import java.lang.reflect.Proxy
 import com.day.scaffold.meetup.data.TransportSessionConfig
 import com.day.scaffold.meetup.domain.AccessGateReason
+import com.day.scaffold.meetup.domain.DerivedPlanLifecycle
+import com.day.scaffold.meetup.domain.MeetupRepository
+import com.day.scaffold.meetup.domain.MeetupSummary
+import com.day.scaffold.meetup.domain.UnresolvedWithdrawalStore
 import com.day.scaffold.meetup.domain.InMemoryUnresolvedWithdrawalStore
 import com.day.scaffold.meetup.domain.MeetupFailure
 import com.day.scaffold.meetup.domain.MeetupResult
@@ -270,10 +277,87 @@ class MeetupControllerTest {
     }
 
     @Test
+    fun `meetup versions retain the PostgreSQL bigint range`() = runBlocking {
+        for (version in listOf(2_147_483_648L, Long.MAX_VALUE)) {
+            responder = { _, _ ->
+                200 to """{"meetup":{"plan_id":"plan-1","title":"Film","venue":"Cinema","starts_at":"2030-06-15T18:30:00Z","theatre_timezone":"Asia/Kolkata","capacity":2,"approved_count":0,"available_seats":2,"derived_status":"upcoming","organizer_name":"Host","organizer_age":30,"version":$version,"my_request":null}}"""
+            }
+            val result = newRepo().fetchMeetupDetail("plan-1")
+            assertTrue(result is MeetupResult.Success)
+            assertEquals(version, (result as MeetupResult.Success).value.version)
+        }
+    }
+
+    @Test
+    fun `failed durable guard prevents withdrawal dispatch`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val pending = MeetupSummary(
+                planId = "plan-1", title = "Film", venue = "Cinema", dateTimeLabel = "Later",
+                capacity = 2, approvedCount = 0, placesAvailable = 2,
+                derivedLifecycle = DerivedPlanLifecycle.UPCOMING,
+                organizerName = "Host", organizerAge = 30, version = 2,
+                myRequestId = "req-1", status = ParticipationStatus.PENDING,
+            )
+            var withdrawalsSent = 0
+            val repo = object : MeetupRepository {
+                override suspend fun fetchMeetups() = MeetupResult.Success(listOf(pending))
+                override suspend fun fetchMeetupDetail(planId: String) = MeetupResult.Success(pending)
+                override suspend fun expressInterest(planId: String) = MeetupResult.Success(pending)
+                override suspend fun checkLatestRequestStatus(planId: String) = MeetupResult.Success(pending)
+                override suspend fun withdrawRequest(planId: String, requestId: String): MeetupResult<MeetupSummary> {
+                    withdrawalsSent += 1
+                    return MeetupResult.Failure(MeetupFailure.CommitUncertain("Unknown"))
+                }
+            }
+            val editor = Proxy.newProxyInstance(
+                SharedPreferences.Editor::class.java.classLoader,
+                arrayOf(SharedPreferences.Editor::class.java),
+            ) { proxy, method, _ ->
+                when (method.name) {
+                    "putStringSet" -> proxy
+                    "commit" -> false
+                    else -> error("Unexpected editor method: ${method.name}")
+                }
+            } as SharedPreferences.Editor
+            val prefs = Proxy.newProxyInstance(
+                SharedPreferences::class.java.classLoader,
+                arrayOf(SharedPreferences::class.java),
+            ) { _, method, _ ->
+                when (method.name) {
+                    "getStringSet" -> emptySet<String>()
+                    "edit" -> editor
+                    else -> error("Unexpected preferences method: ${method.name}")
+                }
+            } as SharedPreferences
+            val failingStore = SharedPrefsUnresolvedWithdrawalStore(prefs)
+            val ctrl = MeetupController(repo, scope, unresolvedStore = failingStore)
+            ctrl.loadMeetups()
+            ctrl.openWithdrawConfirmation("plan-1")
+            ctrl.confirmWithdrawal("plan-1")
+            assertEquals(0, withdrawalsSent)
+            assertFalse(ctrl.uiState.value.isSubmittingAction)
+            assertFalse(ctrl.uiState.value.showWithdrawConfirmation)
+            assertEquals(ParticipationStatus.PENDING, ctrl.uiState.value.meetups.single().status)
+            assertNotNull(ctrl.uiState.value.actionBanner)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `unresolved guard survives process loss and clears only when original withdrawal commits later`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val sharedStore = InMemoryUnresolvedWithdrawalStore()
+            val savedGuards = InMemoryUnresolvedWithdrawalStore()
+            var guardWrites = 0
+            val sharedStore = object : UnresolvedWithdrawalStore by savedGuards {
+                override fun markUnresolved(key: String) {
+                    guardWrites += 1
+                    check(guardWrites == 1) { "Storage became unavailable after dispatch" }
+                    savedGuards.markUnresolved(key)
+                }
+            }
             var serverReqStatus = "pending"
             fun meetupJson(status: String) =
                 """{"plan_id":"plan-1","title":"The Glass Comet","venue":"Lantern Hall","starts_at":"2026-12-06T14:00:00Z","theatre_timezone":"Asia/Kolkata","capacity":8,"approved_count":0,"available_seats":8,"derived_status":"upcoming","organizer_name":"Mira Sol","organizer_age":31,"version":2,"my_request":{"request_id":"req-late-1","plan_id":"plan-1","status":"$status","decided_at":null,"withdrawn_at":null,"created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"}}"""
@@ -324,6 +408,7 @@ class MeetupControllerTest {
             awaitState(ctrl2) { !it.isSubmittingAction && it.meetups.first().status == ParticipationStatus.WITHDRAWN }
             assertFalse(ctrl2.uiState.value.meetups.first().hasUnresolvedWithdrawal)
             assertTrue(sharedStore.unresolvedKeys().isEmpty())
+            assertEquals(1, guardWrites)
             assertEquals(1, recordedCalls.count { it.second.endsWith("/withdraw") })
         } finally {
             scope.cancel()

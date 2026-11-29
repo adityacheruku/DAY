@@ -176,7 +176,18 @@ class MeetupController(
         }
 
         // Persist unresolved safety before dispatching so process loss cannot authorize retry.
-        unresolvedStore.markUnresolved(opKey)
+        try {
+            unresolvedStore.markUnresolved(opKey)
+        } catch (_: Exception) {
+            _uiState.update {
+                it.copy(
+                    showWithdrawConfirmation = false,
+                    isSubmittingAction = false,
+                    actionBanner = "We could not start this withdrawal. Nothing was sent.",
+                )
+            }
+            return
+        }
         val seq = nextPlanSeq(planId)
         _uiState.update { prev ->
             prev.copy(
@@ -206,7 +217,6 @@ class MeetupController(
                         is MeetupFailure.Offline,
                         is MeetupFailure.Contention,
                         is MeetupFailure.Validation -> {
-                            unresolvedStore.markUnresolved(opKey)
                             updateOnUnresolvedWithdrawalFailure(seq, planId)
                         }
                         is MeetupFailure.Conflict, is MeetupFailure.Stale, is MeetupFailure.NotFound -> {
@@ -234,7 +244,6 @@ class MeetupController(
         if (state.isSubmittingAction || !target.hasUnresolvedWithdrawal) return
 
         val seq = nextPlanSeq(planId)
-        val opKey = unresolvedWithdrawalKey(planId, target.myRequestId)
         _uiState.update { prev ->
             prev.copy(
                 isSubmittingAction = true,
@@ -260,7 +269,6 @@ class MeetupController(
                             applyAuthFailure(seq, err, clearLoading = false, clearSubmitting = true)
                         }
                         else -> {
-                            unresolvedStore.markUnresolved(opKey)
                             updateOnUnresolvedWithdrawalFailure(
                                 seq = seq,
                                 planId = planId,
