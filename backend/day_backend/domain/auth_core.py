@@ -1,0 +1,230 @@
+"""Pure auth domain: age/DOB evaluation, E.164 normalization, OTP & recovery helpers.
+
+Zero framework, transport, or storage imports. Uses Python stdlib crypto primitives
+(hmac, hashlib, secrets) with keyed HMAC digests rather than custom algorithms.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from enum import Enum
+import hashlib
+import hmac
+import re
+import secrets
+from typing import NamedTuple
+
+
+_E164_RE = re.compile(r"^\+[1-9][0-9]{4,14}$")
+
+# Conservative scaffolding limits; production values require explicit review.
+OTP_LENGTH = 6
+OTP_MAX_ATTEMPTS = 3
+OTP_TTL_SECONDS = 600  # 10 minutes
+RECOVERY_CODE_COUNT = 8
+_RECOVERY_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+
+class AgeReason(Enum):
+    UNDERAGE = "underage"
+    INVALID_DOB = "invalid_dob"
+    FUTURE_DOB = "future_dob"
+    ACCEPTED = "accepted"
+
+
+class AgeKind(Enum):
+    REJECTED = "rejected"
+    ACCEPTED = "accepted"
+
+
+@dataclass(frozen=True)
+class AgeEvaluation:
+    kind: AgeKind
+    reason: AgeReason | None
+    calculated_age: int | None
+
+
+def normalize_phone_e164(raw: str) -> str:
+    """Validate and normalize an E.164 mobile number; raises ValueError on invalid input."""
+    if not isinstance(raw, str):
+        raise ValueError("Phone number must be a string.")
+    cleaned = raw.strip().replace(" ", "").replace("-", "")
+    if not _E164_RE.fullmatch(cleaned):
+        raise ValueError("Phone number must be valid E.164 format (e.g. +919876543210).")
+    return cleaned
+
+
+def compute_age_years(declared_dob: date, on_date: date) -> int:
+    """Compute completed years on ``on_date``, treating Feb 29 as Feb 28 in non-leap years."""
+    try:
+        birthday_this_year = declared_dob.replace(year=on_date.year)
+    except ValueError:
+        birthday_this_year = date(on_date.year, 2, 28)
+    years = on_date.year - declared_dob.year
+    if on_date < birthday_this_year:
+        years -= 1
+    return years
+
+
+def evaluate_age_declaration(
+    declared_dob: date,
+    evaluated_at: datetime,
+    *,
+    minimum_age: int = 18,
+) -> AgeEvaluation:
+    """Evaluate 18+ eligibility on the authoritative UTC database clock.
+
+    Never relies on client clocks or client-supplied ages.
+    """
+    if not isinstance(declared_dob, date) or isinstance(declared_dob, datetime):
+        return AgeEvaluation(kind=AgeKind.REJECTED, reason=AgeReason.INVALID_DOB, calculated_age=None)
+    if evaluated_at.tzinfo is None:
+        raise ValueError("evaluated_at must be timezone-aware")
+
+    today = evaluated_at.astimezone(timezone.utc).date()
+    if declared_dob > today:
+        return AgeEvaluation(kind=AgeKind.REJECTED, reason=AgeReason.FUTURE_DOB, calculated_age=None)
+    if declared_dob.year < 1900:
+        return AgeEvaluation(kind=AgeKind.REJECTED, reason=AgeReason.INVALID_DOB, calculated_age=None)
+
+    age = compute_age_years(declared_dob, today)
+    if age < minimum_age:
+        return AgeEvaluation(kind=AgeKind.REJECTED, reason=AgeReason.UNDERAGE, calculated_age=age)
+    return AgeEvaluation(kind=AgeKind.ACCEPTED, reason=AgeReason.ACCEPTED, calculated_age=age)
+
+
+def hmac_digest(pepper: bytes, *parts: str) -> str:
+    """Compute keyed HMAC-SHA256 hex digest using standard library HMAC."""
+    if len(pepper) < 16:
+        raise ValueError("Secret pepper must be at least 16 bytes.")
+    payload = "\x1f".join(parts).encode("utf-8")
+    return hmac.new(pepper, payload, hashlib.sha256).hexdigest()
+
+
+def hash_phone_e164(phone_e164: str, pepper: bytes) -> str:
+    """Hash a normalized E.164 phone number with server pepper."""
+    normalized = normalize_phone_e164(phone_e164)
+    return hmac_digest(pepper, "phone", normalized)
+
+
+def hash_otp(otp: str, nonce: str, pepper: bytes) -> str:
+    """Keyed HMAC-SHA256 digest for a single-use OTP challenge."""
+    return hmac_digest(pepper, "otp", nonce, otp)
+
+
+def hash_session_secret(secret: str, pepper: bytes) -> str:
+    """Keyed HMAC-SHA256 digest for session bearer token secret."""
+    return hmac_digest(pepper, "session", secret)
+
+
+def normalize_recovery_code(raw: str) -> str:
+    """Normalize user-entered recovery code (uppercase, remove hyphens/spaces)."""
+    return "".join(ch for ch in raw.strip().upper() if ch.isalnum())
+
+
+def hash_recovery_code(raw_code: str, pepper: bytes) -> str:
+    """Keyed HMAC-SHA256 digest for normalized recovery codes."""
+    normalized = normalize_recovery_code(raw_code)
+    return hmac_digest(pepper, "recovery_code", normalized)
+
+
+def generate_otp_code() -> str:
+    """Generate a CSPRNG 6-digit OTP string."""
+    return f"{secrets.randbelow(10 ** OTP_LENGTH):0{OTP_LENGTH}d}"
+
+
+def generate_nonce() -> str:
+    """Generate a 128-bit URL-safe CSPRNG nonce."""
+    return secrets.token_urlsafe(16)
+
+
+def generate_session_secret() -> str:
+    """Generate a 256-bit URL-safe CSPRNG session secret."""
+    return secrets.token_urlsafe(32)
+
+
+def generate_recovery_codes() -> list[str]:
+    """Generate 8 human-readable CSPRNG recovery codes (XXXX-XXXX-XXXX, 60-bit each)."""
+    codes: list[str] = []
+    for _ in range(RECOVERY_CODE_COUNT):
+        chars = "".join(secrets.choice(_RECOVERY_ALPHABET) for _ in range(12))
+        codes.append(f"{chars[0:4]}-{chars[4:8]}-{chars[8:12]}")
+    return codes
+
+
+def otp_expires_at(created_at: datetime, ttl_seconds: int = OTP_TTL_SECONDS) -> datetime:
+    return created_at + timedelta(seconds=ttl_seconds)
+
+
+class OtpVerifyReason(Enum):
+    EXPIRED = "expired"
+    INVALIDATED = "invalidated"
+    USED = "used"
+    EXHAUSTED = "exhausted"
+    WRONG_CODE = "wrong_code"
+    PURPOSE_MISMATCH = "purpose_mismatch"
+    PHONE_MISMATCH = "phone_mismatch"
+    ACCOUNT_MISMATCH = "account_mismatch"
+    ACCEPTED = "accepted"
+
+
+class OtpVerifyKind(Enum):
+    REJECTED = "rejected"
+    ACCEPTED = "accepted"
+
+
+@dataclass(frozen=True)
+class OtpVerification:
+    kind: OtpVerifyKind
+    reason: OtpVerifyReason
+
+
+class StoredOtpChallenge(NamedTuple):
+    account_id: str | None
+    phone_hash: str
+    purpose: str
+    otp_hash: str
+    expires_at: datetime
+    invalidated_at: datetime | None
+    used_at: datetime | None
+    attempt_count: int
+    nonce: str
+
+
+def verify_otp(
+    challenge: StoredOtpChallenge,
+    *,
+    candidate_otp: str,
+    phone_hash: str,
+    purpose: str,
+    pepper: bytes,
+    evaluated_at: datetime,
+    expected_account_id: str | None = None,
+    max_attempts: int = OTP_MAX_ATTEMPTS,
+) -> OtpVerification:
+    """Evaluate a candidate OTP purely against stored challenge state."""
+    if challenge.phone_hash != phone_hash:
+        return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.PHONE_MISMATCH)
+    if challenge.purpose != purpose:
+        return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.PURPOSE_MISMATCH)
+    if expected_account_id is not None and challenge.account_id != expected_account_id:
+        return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.ACCOUNT_MISMATCH)
+    if challenge.invalidated_at is not None:
+        return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.INVALIDATED)
+    if challenge.used_at is not None:
+        return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.USED)
+    if evaluated_at.astimezone(timezone.utc) > challenge.expires_at.astimezone(timezone.utc):
+        return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.EXPIRED)
+    if challenge.attempt_count >= max_attempts:
+        return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.EXHAUSTED)
+
+    cleaned = candidate_otp.strip()
+    if len(cleaned) != OTP_LENGTH or not cleaned.isdigit():
+        return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.WRONG_CODE)
+
+    expected_hash = hash_otp(cleaned, challenge.nonce, pepper)
+    if not hmac.compare_digest(expected_hash, challenge.otp_hash):
+        return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.WRONG_CODE)
+
+    return OtpVerification(kind=OtpVerifyKind.ACCEPTED, reason=OtpVerifyReason.ACCEPTED)
