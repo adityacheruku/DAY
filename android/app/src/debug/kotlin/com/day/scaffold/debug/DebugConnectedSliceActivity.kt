@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.day.scaffold.meetup.data.HttpMeetupRepository
+import com.day.scaffold.meetup.data.SharedPrefsUnresolvedWithdrawalStore
 import com.day.scaffold.meetup.data.TransportSessionConfig
 import com.day.scaffold.meetup.ui.ConnectedMeetupApp
 import com.day.scaffold.meetup.ui.DaySliceTheme
@@ -37,13 +38,16 @@ class DebugConnectedSliceActivity : ComponentActivity() {
         )
 
         val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val unresolvedStore = SharedPrefsUnresolvedWithdrawalStore(applicationContext)
         val extraUrl = intent.getStringExtra(EXTRA_BASE_URL)
         val extraToken = intent.getStringExtra(EXTRA_BEARER_TOKEN)
         val clearSession = intent.getBooleanExtra(EXTRA_CLEAR_SESSION, false)
 
         if (clearSession) {
             prefs.edit().clear().commit()
-        } else if (!extraUrl.isNullOrBlank() && !extraToken.isNullOrBlank()) {
+            unresolvedStore.clearAll()
+        }
+        if (!extraUrl.isNullOrBlank() && !extraToken.isNullOrBlank()) {
             prefs.edit()
                 .putString(KEY_BASE_URL, extraUrl)
                 .putString(KEY_BEARER_TOKEN, extraToken)
@@ -63,6 +67,7 @@ class DebugConnectedSliceActivity : ComponentActivity() {
             scope = activityScope,
             profileName = intent.getStringExtra(EXTRA_USER_NAME) ?: "Aarav Mehta",
             profileAge = intent.getIntExtra(EXTRA_USER_AGE, 28),
+            unresolvedStore = unresolvedStore,
         )
 
         setContent {

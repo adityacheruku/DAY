@@ -36,22 +36,24 @@ class HttpMeetupRepository(
     private val readTimeoutMs: Int = 5000,
 ) : MeetupRepository {
 
+    private class MalformedResponseException(message: String) : IllegalArgumentException(message)
+
     override suspend fun fetchMeetups(): MeetupResult<List<MeetupSummary>> =
         executeJson("GET", "/slice/v1/meetups") { body ->
-            @Suppress("UNCHECKED_CAST")
-            val rawList = body["meetups"] as? List<Map<String, Any?>> ?: emptyList()
+            val rawList = requireObjectList(body, "meetups")
             rawList.map(::parseMeetupSummary)
         }
 
     override suspend fun fetchMeetupDetail(planId: String): MeetupResult<MeetupSummary> =
         executeJson("GET", "/slice/v1/meetups/$planId") { body ->
-            @Suppress("UNCHECKED_CAST")
-            val meetup = body["meetup"] as Map<String, Any?>
+            val meetup = requireObject(body, "meetup")
             parseMeetupSummary(meetup)
         }
 
     override suspend fun expressInterest(planId: String): MeetupResult<MeetupSummary> {
-        val postRes = executeJson("POST", "/slice/v1/meetups/$planId/interest") { body -> body }
+        val postRes = executeJson("POST", "/slice/v1/meetups/$planId/interest") { body ->
+            validateMutationEnvelope(body)
+        }
         return when (postRes) {
             is MeetupResult.Failure -> postRes
             is MeetupResult.Success -> fetchMeetupDetail(planId)
@@ -59,7 +61,9 @@ class HttpMeetupRepository(
     }
 
     override suspend fun checkLatestRequestStatus(planId: String): MeetupResult<MeetupSummary> {
-        val statusRes = executeJson("GET", "/slice/v1/meetups/$planId/my-request") { body -> body }
+        val statusRes = executeJson("GET", "/slice/v1/meetups/$planId/my-request") { body ->
+            validateMyRequestEnvelope(body)
+        }
         return when (statusRes) {
             is MeetupResult.Failure -> statusRes
             is MeetupResult.Success -> fetchMeetupDetail(planId)
@@ -73,12 +77,42 @@ class HttpMeetupRepository(
         val postRes = executeJson(
             "POST",
             "/slice/v1/meetups/$planId/requests/$requestId/withdraw",
-        ) { body -> body }
-        return when (postRes) {
-            is MeetupResult.Failure -> postRes
-            is MeetupResult.Success -> fetchMeetupDetail(planId)
+        ) { body ->
+            validateMutationEnvelope(body)
+        }
+        when (postRes) {
+            is MeetupResult.Failure -> {
+                val err = postRes.error
+                // Malformed 2xx after dispatch must preserve uncertainty, never reset to safe.
+                return if (err is MeetupFailure.Validation && wasPostResponseMalformed(err)) {
+                    MeetupResult.Failure(
+                        MeetupFailure.CommitUncertain(
+                            "We could not confirm the withdrawal response. Check the latest status."
+                        )
+                    )
+                } else {
+                    postRes
+                }
+            }
+            is MeetupResult.Success -> {
+                val detailRes = fetchMeetupDetail(planId)
+                return when (detailRes) {
+                    is MeetupResult.Success -> detailRes
+                    is MeetupResult.Failure -> when (detailRes.error) {
+                        is MeetupFailure.AuthBlocked -> detailRes
+                        else -> MeetupResult.Failure(
+                            MeetupFailure.CommitUncertain(
+                                "Withdrawal sent, but refreshed meetup details were invalid. Check the latest status."
+                            )
+                        )
+                    }
+                }
+            }
         }
     }
+
+    private fun wasPostResponseMalformed(error: MeetupFailure.Validation): Boolean =
+        error.message.startsWith(MALFORMED_RESPONSE_PREFIX)
 
     private suspend fun <T> executeJson(
         method: String,
@@ -124,10 +158,13 @@ class HttpMeetupRepository(
             MeetupResult.Failure(
                 MeetupFailure.Offline("Unable to reach the Day server. Check your connection.")
             )
-        } catch (_: IllegalArgumentException) {
-            MeetupResult.Failure(
-                MeetupFailure.Contention("Received an unreadable server response.")
-            )
+        } catch (err: IllegalArgumentException) {
+            val message = if (err is MalformedResponseException) {
+                "$MALFORMED_RESPONSE_PREFIX ${err.message ?: "invalid payload."}"
+            } else {
+                "$MALFORMED_RESPONSE_PREFIX unreadable JSON payload."
+            }
+            MeetupResult.Failure(MeetupFailure.Validation(message))
         } finally {
             connection?.disconnect()
         }
@@ -174,43 +211,157 @@ class HttpMeetupRepository(
         }
     }
 
-    @Suppress("UNCHECKED_CAST")
+    private fun validateMutationEnvelope(body: Map<String, Any?>) {
+        val outcome = requireString(body, "outcome")
+        if (outcome != "applied" && outcome != "unchanged") {
+            throw MalformedResponseException("invalid mutation outcome: $outcome")
+        }
+        parseRequestRecord(requireObject(body, "request"))
+        requireInt(body, "plan_version")
+        requireInt(body, "approved_count")
+        requireInt(body, "available_seats")
+    }
+
+    private fun validateMyRequestEnvelope(body: Map<String, Any?>) {
+        requireString(body, "plan_id")
+        requireInt(body, "capacity")
+        requireInt(body, "approved_count")
+        requireInt(body, "available_seats")
+        parseDerivedLifecycle(body["derived_status"])
+        requireInt(body, "version")
+        val reqObj = optionalObject(body, "request")
+        if (reqObj != null) {
+            parseRequestRecord(reqObj)
+        }
+    }
+
     private fun parseMeetupSummary(raw: Map<String, Any?>): MeetupSummary {
-        val startsAtIso = raw["starts_at"] as String
-        val timezoneId = raw["theatre_timezone"] as? String ?: "Asia/Kolkata"
-        val derived = when (raw["derived_status"] as? String) {
-            "cancelled" -> DerivedPlanLifecycle.CANCELLED
-            "past" -> DerivedPlanLifecycle.PAST
-            else -> DerivedPlanLifecycle.UPCOMING
+        val startsAtIso = requireString(raw, "starts_at")
+        try {
+            Instant.parse(startsAtIso)
+        } catch (_: Exception) {
+            throw MalformedResponseException("invalid starts_at timestamp")
         }
-        val myReq = raw["my_request"] as? Map<String, Any?>
-        val reqId = myReq?.get("request_id") as? String
-        val reqStatus = when (myReq?.get("status") as? String) {
-            "pending" -> ParticipationStatus.PENDING
-            "approved" -> ParticipationStatus.APPROVED
-            "declined" -> ParticipationStatus.DECLINED
-            "withdrawn" -> ParticipationStatus.WITHDRAWN
-            else -> ParticipationStatus.NO_REQUEST
+        val timezoneId = requireString(raw, "theatre_timezone")
+        try {
+            ZoneId.of(timezoneId)
+        } catch (_: Exception) {
+            throw MalformedResponseException("invalid theatre_timezone")
         }
+        val derived = parseDerivedLifecycle(raw["derived_status"])
+        val myReq = optionalObject(raw, "my_request")
+        val parsedReq = myReq?.let(::parseRequestRecord)
 
         return MeetupSummary(
-            planId = raw["plan_id"] as String,
-            title = raw["title"] as String,
-            venue = raw["venue"] as String,
+            planId = requireString(raw, "plan_id"),
+            title = requireString(raw, "title"),
+            venue = requireString(raw, "venue"),
             dateTimeLabel = formatTheatreLocalInstant(startsAtIso, timezoneId),
-            capacity = (raw["capacity"] as Number).toInt(),
-            approvedCount = (raw["approved_count"] as Number).toInt(),
-            placesAvailable = (raw["available_seats"] as Number).toInt(),
+            capacity = requireInt(raw, "capacity"),
+            approvedCount = requireInt(raw, "approved_count"),
+            placesAvailable = requireInt(raw, "available_seats"),
             derivedLifecycle = derived,
-            organizerName = raw["organizer_name"] as String,
-            organizerAge = (raw["organizer_age"] as Number).toInt(),
-            version = (raw["version"] as Number).toInt(),
-            myRequestId = reqId,
-            status = reqStatus,
+            organizerName = requireString(raw, "organizer_name"),
+            organizerAge = requireInt(raw, "organizer_age"),
+            version = requireInt(raw, "version"),
+            myRequestId = parsedReq?.first,
+            status = parsedReq?.second ?: ParticipationStatus.NO_REQUEST,
         )
     }
 
+    private fun parseRequestRecord(raw: Map<String, Any?>): Pair<String, ParticipationStatus> {
+        val requestId = requireString(raw, "request_id")
+        requireString(raw, "plan_id")
+        val status = parseRequestStatus(raw["status"])
+        optionalString(raw, "decided_at")
+        optionalString(raw, "withdrawn_at")
+        requireString(raw, "created_at")
+        requireString(raw, "updated_at")
+        return requestId to status
+    }
+
+    private fun parseDerivedLifecycle(value: Any?): DerivedPlanLifecycle = when (value) {
+        "upcoming" -> DerivedPlanLifecycle.UPCOMING
+        "past" -> DerivedPlanLifecycle.PAST
+        "cancelled" -> DerivedPlanLifecycle.CANCELLED
+        else -> throw MalformedResponseException("invalid derived_status")
+    }
+
+    private fun parseRequestStatus(value: Any?): ParticipationStatus = when (value) {
+        "pending" -> ParticipationStatus.PENDING
+        "approved" -> ParticipationStatus.APPROVED
+        "declined" -> ParticipationStatus.DECLINED
+        "withdrawn" -> ParticipationStatus.WITHDRAWN
+        else -> throw MalformedResponseException("invalid request status")
+    }
+
+    private fun requireObject(map: Map<String, Any?>, key: String): Map<String, Any?> {
+        val value = map[key]
+        if (value !is Map<*, *>) {
+            throw MalformedResponseException("missing or invalid object '$key'")
+        }
+        val out = linkedMapOf<String, Any?>()
+        for ((k, v) in value) {
+            if (k !is String) throw MalformedResponseException("non-string key in '$key'")
+            out[k] = v
+        }
+        return out
+    }
+
+    private fun optionalObject(map: Map<String, Any?>, key: String): Map<String, Any?>? {
+        if (!map.containsKey(key) || map[key] == null) return null
+        return requireObject(map, key)
+    }
+
+    private fun requireObjectList(map: Map<String, Any?>, key: String): List<Map<String, Any?>> {
+        val value = map[key]
+        if (value !is List<*>) {
+            throw MalformedResponseException("missing or invalid list '$key'")
+        }
+        return value.mapIndexed { idx, item ->
+            if (item !is Map<*, *>) {
+                throw MalformedResponseException("invalid object at '$key[$idx]'")
+            }
+            val out = linkedMapOf<String, Any?>()
+            for ((k, v) in item) {
+                if (k !is String) throw MalformedResponseException("non-string key in '$key[$idx]'")
+                out[k] = v
+            }
+            out
+        }
+    }
+
+    private fun requireString(map: Map<String, Any?>, key: String): String {
+        val value = map[key] as? String
+            ?: throw MalformedResponseException("missing or invalid string '$key'")
+        if (value.isBlank()) {
+            throw MalformedResponseException("blank string '$key'")
+        }
+        return value
+    }
+
+    private fun optionalString(map: Map<String, Any?>, key: String): String? {
+        val value = map[key] ?: return null
+        return value as? String
+            ?: throw MalformedResponseException("invalid optional string '$key'")
+    }
+
+    private fun requireInt(map: Map<String, Any?>, key: String): Int {
+        val value = map[key]
+        val num = when (value) {
+            is Int -> value.toLong()
+            is Long -> value
+            else -> throw MalformedResponseException("missing or invalid integer '$key'")
+        }
+        if (num < Int.MIN_VALUE || num > Int.MAX_VALUE) {
+            throw MalformedResponseException("out-of-range integer '$key'")
+        }
+        return num.toInt()
+    }
+
     companion object {
+        private const val MALFORMED_RESPONSE_PREFIX = "Received an unexpected server response:"
+
         private val DISPLAY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern(
             "EEE d MMM yyyy · h:mm a",
             Locale.ENGLISH,

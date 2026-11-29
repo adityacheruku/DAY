@@ -139,8 +139,15 @@ internal class SimpleJsonParser(private val input: String) {
 
     companion object {
         @Suppress("UNCHECKED_CAST")
-        fun parseObject(json: String): Map<String, Any?> =
-            SimpleJsonParser(json).parseValue() as? Map<String, Any?>
+        fun parseObject(json: String): Map<String, Any?> {
+            val parser = SimpleJsonParser(json)
+            val parsed = parser.parseValue() as? Map<String, Any?>
                 ?: throw IllegalArgumentException("Expected top-level JSON object")
+            parser.skipWhitespace()
+            if (parser.pos != parser.input.length) {
+                throw IllegalArgumentException("Unexpected trailing JSON content")
+            }
+            return parsed
+        }
     }
 }

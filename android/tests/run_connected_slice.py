@@ -138,7 +138,7 @@ class AdbDriver:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=30,
+            timeout=90,
             check=False,
         )
         if check and proc.returncode != 0:
@@ -149,19 +149,22 @@ class AdbDriver:
         return self.run("shell", *args, check=check).stdout.strip()
 
     def dump_xml(self) -> ET.Element:
-        self.shell("uiautomator", "dump", "/sdcard/window_dump.xml")
-        raw = self.shell("cat", "/sdcard/window_dump.xml")
+        self.shell("rm", "-f", "/sdcard/day_slice_dump.xml")
+        self.shell("uiautomator", "dump", "/sdcard/day_slice_dump.xml")
+        raw = self.shell("cat", "/sdcard/day_slice_dump.xml")
         idx = raw.find("<hierarchy")
         if idx < 0:
             raise RuntimeError(f"Unexpected UIAutomator dump output: {raw[:200]}")
         return ET.fromstring(raw[idx:])
 
-    def wait_for_text(self, expected: str, *, timeout_s: float = 20.0) -> ET.Element:
+    def wait_for_text(self, expected: str, *, timeout_s: float = 30.0) -> ET.Element:
         deadline = time.monotonic() + timeout_s
         last_texts: list[str] = []
+        last_error: str | None = None
         while time.monotonic() < deadline:
             try:
                 root = self.dump_xml()
+                last_error = None
                 last_texts = [
                     n.attrib.get("text", "")
                     for n in root.iter("node")
@@ -169,10 +172,12 @@ class AdbDriver:
                 ]
                 if any(expected in t for t in last_texts):
                     return root
-            except Exception:
-                pass
+            except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
             time.sleep(0.35)
-        raise AssertionError(f"Timed out waiting for text {expected!r}; visible={last_texts[:20]}")
+        raise AssertionError(
+            f"Timed out waiting for text {expected!r}; visible={last_texts[:20]}; last_error={last_error!r}"
+        )
 
     def tap_text(
         self,
@@ -352,14 +357,16 @@ def main(argv: list[str] | None = None) -> int:
             adb.run("reverse", f"tcp:{port}", f"tcp:{port}")
             if not args.skip_install:
                 adb.run("install", "-r", str(apk_path))
-            adb.shell("am", "force-stop", PACKAGE)
+            adb.shell("pm", "clear", PACKAGE)
 
             # Launch connected slice with explicit guest bearer token
             adb.shell(
-                "am", "start", "-n", ACTIVITY,
+                "am", "start", "-S", "-n", ACTIVITY,
+                "--ez", "clear_session", "true",
                 "--es", "base_url", f"http://127.0.0.1:{port}",
                 "--es", "bearer_token", guest_token,
             )
+            time.sleep(2.0)
             root_disc = adb.wait_for_text("The Glass Comet")
             assert_selected_tab(root_disc, "Discover")
             visible_disc = " ".join(n.attrib.get("text", "") for n in root_disc.iter("node"))
@@ -376,7 +383,9 @@ def main(argv: list[str] | None = None) -> int:
 
             # Restart app (force-stop + relaunch without extras) -> reloads Pending from backend
             adb.shell("am", "force-stop", PACKAGE)
+            time.sleep(0.5)
             adb.shell("am", "start", "-n", ACTIVITY)
+            time.sleep(2.0)
             adb.wait_for_text("The Glass Comet")
             root_reloaded = adb.wait_for_text("Pending")
             assert_selected_tab(root_reloaded, "Discover")
@@ -439,7 +448,9 @@ def main(argv: list[str] | None = None) -> int:
 
             # App restart reloads committed Withdrawn status from backend
             adb.shell("am", "force-stop", PACKAGE)
+            time.sleep(0.5)
             adb.shell("am", "start", "-n", ACTIVITY)
+            time.sleep(2.0)
             adb.wait_for_text("The Glass Comet")
             adb.wait_for_text("Withdrawn")
             time.sleep(0.3)
@@ -482,6 +493,30 @@ def main(argv: list[str] | None = None) -> int:
             assert_selected_tab(prof_root, "Profile")
             adb.screencap(args.output_dir / "09_connected_profile.png")
 
+            # Verify unresolved-withdrawal safety persists across process force-stop even when server still reports pending
+            if args.in_memory:
+                adb.tap_text("Discover")
+                adb.wait_for_text("Upcoming meetups")
+                adb.tap_text("Paper Harbour", expect_next="Express interest")
+                adb.tap_text("Express interest", expect_next="Awaiting organizer approval. No place is reserved.")
+                arm_nc_code, _ = _http_json(
+                    "POST",
+                    f"http://127.0.0.1:{port}/dev-only/fixtures/fail-next-commit-uncertain?persist=false",
+                )
+                assert arm_nc_code == 200
+                adb.tap_text("Withdraw request", expect_next="Withdraw your request?")
+                adb.tap_text("Withdraw request", expect_next="We could not confirm the result. Check the latest status.")
+                adb.shell("am", "force-stop", PACKAGE)
+                time.sleep(0.5)
+                adb.shell("am", "start", "-n", ACTIVITY)
+                time.sleep(2.0)
+                adb.wait_for_text("Paper Harbour")
+                adb.tap_text("Paper Harbour", expect_next="Check latest status")
+                restarted_guard = adb.wait_for_text("Withdrawal unresolved")
+                guard_texts = {n.attrib.get("text", "") for n in restarted_guard.iter("node")}
+                assert "Withdraw request" not in guard_texts
+                assert "Check latest status" in guard_texts
+
             # Bind TalkBack service briefly to verify accessibility service readiness & node labels
             adb.shell("settings", "put", "secure", "enabled_accessibility_services", TALKBACK_SERVICE)
             adb.shell("settings", "put", "secure", "accessibility_enabled", "1")
@@ -503,6 +538,7 @@ def main(argv: list[str] | None = None) -> int:
                     "withdraw_dialog_200pct_non_overlapping": "passed",
                     "restart_reload_withdrawn": "passed",
                     "unknown_result_check_latest_status": "passed" if args.in_memory else "skipped_no_fault_hook",
+                    "unresolved_guard_survives_restart": "passed" if args.in_memory else "skipped_no_fault_hook",
                     "talkback_service_bound": "passed (service active; traversal/spoken output unverified)",
                 },
             }

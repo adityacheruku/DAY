@@ -109,3 +109,29 @@ interface MeetupRepository {
     suspend fun checkLatestRequestStatus(planId: String): MeetupResult<MeetupSummary>
     suspend fun withdrawRequest(planId: String, requestId: String): MeetupResult<MeetupSummary>
 }
+
+interface UnresolvedWithdrawalStore {
+    fun unresolvedKeys(): Set<String>
+    fun markUnresolved(key: String)
+    fun clear(key: String)
+}
+
+class InMemoryUnresolvedWithdrawalStore : UnresolvedWithdrawalStore {
+    private val keys = linkedSetOf<String>()
+
+    @Synchronized
+    override fun unresolvedKeys(): Set<String> = keys.toSet()
+
+    @Synchronized
+    override fun markUnresolved(key: String) {
+        keys.add(key)
+    }
+
+    @Synchronized
+    override fun clear(key: String) {
+        keys.remove(key)
+    }
+}
+
+fun unresolvedWithdrawalKey(planId: String, requestId: String?): String =
+    if (requestId.isNullOrBlank()) planId else "$planId::$requestId"

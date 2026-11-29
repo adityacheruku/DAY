@@ -3,11 +3,13 @@ package com.day.scaffold.meetup
 import com.day.scaffold.meetup.data.HttpMeetupRepository
 import com.day.scaffold.meetup.data.TransportSessionConfig
 import com.day.scaffold.meetup.domain.AccessGateReason
+import com.day.scaffold.meetup.domain.InMemoryUnresolvedWithdrawalStore
 import com.day.scaffold.meetup.domain.MeetupFailure
 import com.day.scaffold.meetup.domain.MeetupResult
 import com.day.scaffold.meetup.domain.ParticipationStatus
 import com.day.scaffold.meetup.ui.MeetupController
 import com.day.scaffold.meetup.ui.MeetupUiState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -209,7 +211,7 @@ class MeetupControllerTest {
                         200 to """{"meetup":${meetupJson(requestStatus)}}"""
                     method == "POST" && path == "/slice/v1/meetups/plan-1/interest" -> {
                         requestStatus = "pending"
-                        201 to """{"outcome":"applied"}"""
+                        201 to """{"outcome":"applied","request":{"request_id":"req-1","plan_id":"plan-1","status":"pending","decided_at":null,"withdrawn_at":null,"created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"},"plan_version":2,"approved_count":6,"available_seats":2}"""
                     }
                     method == "POST" && path == "/slice/v1/meetups/plan-1/requests/req-1/withdraw" ->
                         503 to """{"code":"commit_uncertain","message":"Uncertain"}"""
@@ -262,6 +264,189 @@ class MeetupControllerTest {
             awaitState(restartedCtrl) { !it.isLoading && it.meetups.firstOrNull()?.status == ParticipationStatus.WITHDRAWN }
             assertNotNull(restartedCtrl.uiState.value.meetups.first().myRequestId)
             assertNull(restartedCtrl.uiState.value.actionBanner)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `unresolved guard survives process loss and clears only when original withdrawal commits later`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val sharedStore = InMemoryUnresolvedWithdrawalStore()
+            var serverReqStatus = "pending"
+            fun meetupJson(status: String) =
+                """{"plan_id":"plan-1","title":"The Glass Comet","venue":"Lantern Hall","starts_at":"2026-12-06T14:00:00Z","theatre_timezone":"Asia/Kolkata","capacity":8,"approved_count":0,"available_seats":8,"derived_status":"upcoming","organizer_name":"Mira Sol","organizer_age":31,"version":2,"my_request":{"request_id":"req-late-1","plan_id":"plan-1","status":"$status","decided_at":null,"withdrawn_at":null,"created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"}}"""
+
+            responder = { method, path ->
+                when {
+                    method == "GET" && path == "/slice/v1/meetups" ->
+                        200 to """{"meetups":[${meetupJson(serverReqStatus)}]}"""
+                    method == "GET" && path == "/slice/v1/meetups/plan-1" ->
+                        200 to """{"meetup":${meetupJson(serverReqStatus)}}"""
+                    method == "POST" && path == "/slice/v1/meetups/plan-1/requests/req-late-1/withdraw" ->
+                        503 to """{"code":"commit_uncertain","message":"Uncertain"}"""
+                    method == "GET" && path == "/slice/v1/meetups/plan-1/my-request" ->
+                        200 to """{"plan_id":"plan-1","capacity":8,"approved_count":0,"available_seats":8,"derived_status":"upcoming","version":2,"request":{"request_id":"req-late-1","plan_id":"plan-1","status":"$serverReqStatus","decided_at":null,"withdrawn_at":null,"created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"}}"""
+                    else -> 404 to """{"code":"not_found","message":"Not found"}"""
+                }
+            }
+
+            val ctrl1 = MeetupController(newRepo(), scope, unresolvedStore = sharedStore)
+            ctrl1.loadMeetups()
+            awaitState(ctrl1) { !it.isLoading && it.meetups.size == 1 }
+            ctrl1.openWithdrawConfirmation("plan-1")
+            ctrl1.confirmWithdrawal("plan-1")
+            awaitState(ctrl1) { !it.isSubmittingAction && it.meetups.first().status == ParticipationStatus.UNKNOWN_RESULT }
+            assertEquals(1, recordedCalls.count { it.second.endsWith("/withdraw") })
+
+            // Simulate process restart with new controller sharing the persisted store while server still reports pending.
+            val ctrl2 = MeetupController(newRepo(), scope, unresolvedStore = sharedStore)
+            ctrl2.loadMeetups()
+            awaitState(ctrl2) { !it.isLoading && it.meetups.size == 1 }
+            val reloaded = ctrl2.uiState.value.meetups.first()
+            assertEquals(ParticipationStatus.PENDING, reloaded.status)
+            assertTrue(reloaded.hasUnresolvedWithdrawal)
+
+            // Pending alone after restart cannot authorize a second withdrawal.
+            ctrl2.openWithdrawConfirmation("plan-1")
+            assertFalse(ctrl2.uiState.value.showWithdrawConfirmation)
+            ctrl2.confirmWithdrawal("plan-1")
+            assertEquals(1, recordedCalls.count { it.second.endsWith("/withdraw") })
+
+            // Status check while server still pending keeps guard; then original op commits later.
+            ctrl2.checkLatestStatus("plan-1")
+            awaitState(ctrl2) { !it.isSubmittingAction }
+            assertTrue(ctrl2.uiState.value.meetups.first().hasUnresolvedWithdrawal)
+
+            serverReqStatus = "withdrawn"
+            ctrl2.checkLatestStatus("plan-1")
+            awaitState(ctrl2) { !it.isSubmittingAction && it.meetups.first().status == ParticipationStatus.WITHDRAWN }
+            assertFalse(ctrl2.uiState.value.meetups.first().hasUnresolvedWithdrawal)
+            assertTrue(sharedStore.unresolvedKeys().isEmpty())
+            assertEquals(1, recordedCalls.count { it.second.endsWith("/withdraw") })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `delayed older responses cannot overwrite terminal state or newer access failures`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val releaseDelayedDetail = CompletableDeferred<Unit>()
+            val delayedDetailStarted = CompletableDeferred<Unit>()
+            val pendingMeetup =
+                """{"plan_id":"plan-1","title":"The Glass Comet","venue":"Lantern Hall","starts_at":"2026-12-06T14:00:00Z","theatre_timezone":"Asia/Kolkata","capacity":8,"approved_count":0,"available_seats":8,"derived_status":"upcoming","organizer_name":"Mira Sol","organizer_age":31,"version":2,"my_request":{"request_id":"req-1","plan_id":"plan-1","status":"pending","decided_at":null,"withdrawn_at":null,"created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"}}"""
+            val withdrawnMeetup =
+                """{"plan_id":"plan-1","title":"The Glass Comet","venue":"Lantern Hall","starts_at":"2026-12-06T14:00:00Z","theatre_timezone":"Asia/Kolkata","capacity":8,"approved_count":0,"available_seats":8,"derived_status":"upcoming","organizer_name":"Mira Sol","organizer_age":31,"version":3,"my_request":{"request_id":"req-1","plan_id":"plan-1","status":"withdrawn","decided_at":null,"withdrawn_at":"2026-12-01T10:05:00Z","created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:05:00Z"}}"""
+            var serverWithdrawn = false
+            var delayFirstDetail = false
+            var listStep = 0
+            val releaseOldAuthList = CompletableDeferred<Unit>()
+            val oldAuthListStarted = CompletableDeferred<Unit>()
+
+            responder = { method, path ->
+                when {
+                    method == "GET" && path == "/slice/v1/meetups" -> {
+                        listStep += 1
+                        when (listStep) {
+                            1 -> 200 to """{"meetups":[$pendingMeetup]}"""
+                            2 -> {
+                                oldAuthListStarted.complete(Unit)
+                                runBlocking { releaseOldAuthList.await() }
+                                401 to """{"code":"authentication_required","message":"Old 401"}"""
+                            }
+                            else -> 403 to """{"code":"verification_uncertain","message":"Appeal pending","retry_supported":true,"appeal_supported":true}"""
+                        }
+                    }
+                    method == "GET" && path == "/slice/v1/meetups/plan-1" -> {
+                        if (delayFirstDetail && !serverWithdrawn) {
+                            delayFirstDetail = false
+                            delayedDetailStarted.complete(Unit)
+                            runBlocking { releaseDelayedDetail.await() }
+                            200 to """{"meetup":$pendingMeetup}"""
+                        } else {
+                            200 to """{"meetup":${if (serverWithdrawn) withdrawnMeetup else pendingMeetup}}"""
+                        }
+                    }
+                    method == "POST" && path == "/slice/v1/meetups/plan-1/requests/req-1/withdraw" -> {
+                        serverWithdrawn = true
+                        200 to """{"outcome":"applied","request":{"request_id":"req-1","plan_id":"plan-1","status":"withdrawn","decided_at":null,"withdrawn_at":"2026-12-01T10:05:00Z","created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:05:00Z"},"plan_version":3,"approved_count":0,"available_seats":8}"""
+                    }
+                    else -> 404 to """{"code":"not_found","message":"Not found"}"""
+                }
+            }
+
+            val ctrl = MeetupController(newRepo(), scope)
+            ctrl.loadMeetups()
+            awaitState(ctrl) { !it.isLoading && it.meetups.size == 1 }
+
+            // Start slow detail fetch returning pending, then complete withdrawal before delayed response returns.
+            delayFirstDetail = true
+            ctrl.openMeetup("plan-1")
+            runBlocking { delayedDetailStarted.await() }
+            ctrl.openWithdrawConfirmation("plan-1")
+            ctrl.confirmWithdrawal("plan-1")
+            awaitState(ctrl) { !it.isSubmittingAction && it.activeMeetup?.status == ParticipationStatus.WITHDRAWN }
+
+            releaseDelayedDetail.complete(Unit)
+            Thread.sleep(200)
+            assertEquals(ParticipationStatus.WITHDRAWN, ctrl.uiState.value.activeMeetup?.status)
+            assertFalse(ctrl.uiState.value.activeMeetup!!.hasUnresolvedWithdrawal)
+            ctrl.openWithdrawConfirmation("plan-1")
+            assertFalse(ctrl.uiState.value.showWithdrawConfirmation)
+
+            // Delayed older 401 cannot overwrite newer 403 verification_uncertain.
+            ctrl.loadMeetups()
+            runBlocking { oldAuthListStarted.await() }
+            ctrl.loadMeetups()
+            awaitState(ctrl) { it.accessBlocked?.reason == AccessGateReason.VERIFICATION_UNCERTAIN }
+            releaseOldAuthList.complete(Unit)
+            Thread.sleep(200)
+            assertEquals(AccessGateReason.VERIFICATION_UNCERTAIN, ctrl.uiState.value.accessBlocked?.reason)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `malformed success bodies return controlled failures and preserve post-dispatch uncertainty`() {
+        val repo = newRepo()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            responder = { _, _ -> 200 to "{}" }
+            val listRes = runBlocking { repo.fetchMeetups() }
+            assertTrue(listRes is MeetupResult.Failure && listRes.error is MeetupFailure.Validation)
+
+            val detailRes = runBlocking { repo.fetchMeetupDetail("plan-1") }
+            assertTrue(detailRes is MeetupResult.Failure && detailRes.error is MeetupFailure.Validation)
+
+            responder = { _, _ ->
+                200 to """{"meetup":{"plan_id":"plan-1","title":"T","venue":"V","starts_at":"2026-12-06T14:00:00Z","theatre_timezone":"Asia/Kolkata","capacity":"8","approved_count":0,"available_seats":8,"derived_status":"upcoming","organizer_name":"M","organizer_age":31,"version":1,"my_request":null}}"""
+            }
+            val badTypeRes = runBlocking { repo.fetchMeetupDetail("plan-1") }
+            assertTrue(badTypeRes is MeetupResult.Failure && badTypeRes.error is MeetupFailure.Validation)
+
+            val validPending =
+                """{"plan_id":"plan-1","title":"T","venue":"V","starts_at":"2026-12-06T14:00:00Z","theatre_timezone":"Asia/Kolkata","capacity":8,"approved_count":0,"available_seats":8,"derived_status":"upcoming","organizer_name":"M","organizer_age":31,"version":2,"my_request":{"request_id":"req-1","plan_id":"plan-1","status":"pending","decided_at":null,"withdrawn_at":null,"created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"}}"""
+            responder = { method, path ->
+                when {
+                    method == "GET" && path == "/slice/v1/meetups" -> 200 to """{"meetups":[$validPending]}"""
+                    method == "POST" && path == "/slice/v1/meetups/plan-1/requests/req-1/withdraw" -> 200 to "{}"
+                    else -> 404 to """{"code":"not_found","message":"Not found"}"""
+                }
+            }
+            val directWithdraw = runBlocking { repo.withdrawRequest("plan-1", "req-1") }
+            assertTrue(directWithdraw is MeetupResult.Failure && directWithdraw.error is MeetupFailure.CommitUncertain)
+
+            val ctrl = MeetupController(newRepo(), scope)
+            ctrl.loadMeetups()
+            awaitState(ctrl) { !it.isLoading && it.meetups.size == 1 }
+            ctrl.openWithdrawConfirmation("plan-1")
+            ctrl.confirmWithdrawal("plan-1")
+            awaitState(ctrl) { !it.isSubmittingAction && it.meetups.first().status == ParticipationStatus.UNKNOWN_RESULT }
+            assertTrue(ctrl.uiState.value.meetups.first().hasUnresolvedWithdrawal)
         } finally {
             scope.cancel()
         }
