@@ -1,3 +1,50 @@
+# Active execution contract — Auth, onboarding, recovery, and meetup connection
+
+- **Authority & baseline:** User-authorized implementation batch (2026-11-29) on isolated branch `implement/auth-onboarding` from verified `main` (`39691b976f3a6fa899686e4fa19dc0533c33b031`, PR #21 accepted/merged). All B01 persistence, concurrency, and Android unresolved-withdrawal safety behavior is preserved.
+- **Approved product decisions recorded in this batch:**
+  1. Initial access requires mandatory verified mobile + 18+ self-declaration (`declared adulthood`, not externally verified adulthood); mandatory external ID/selfie checks remain deferred.
+  2. Before meetup access, each account must establish a backup factor: linked Google OR acknowledged recovery codes. New-device sign-in requires backup verification; SMS OTP alone is insufficient.
+  3. Private DOB is retained while the account exists solely to calculate displayed age, with restricted access, a correction-request route (`/auth/v1/account/dob-correction-request`), and deletion through account deletion (`/auth/v1/account/delete`). DOB is excluded from public responses and logs.
+  4. Public profile remains `name + calculated age` only, with no verification badge.
+  5. No silent account merging, automatic recycled-number reassignment, or unauthenticated support bypass.
+  6. Minimalist light-theme UI (`#FFFFFF`, `#13171C`, `#49454F`, `#B3261E`, `#1B4EB4`, `#E6E6E6`), Roboto (`FontFamily.SansSerif`), accessible scaling (`100%` and `200%`).
+- **Unresolved policy boundaries (not invented; configured as fail-closed / conservative local defaults):**
+  - Production OTP expiry, attempt budgets, resend caps, and Google OAuth client ID / audience (`DAY_AUTH_PEPPER`, `SmsProvider`, `GoogleTokenVerifier`) fail closed when unconfigured; dev/test substitutes stay isolated in test/dev wiring and debug source sets.
+  - Human-reviewed approval/processing of submitted `dob_correction_requests` remains operational/deferred.
+
+## Scope and file manifest
+
+### Backend
+- `backend/migrations/0002_auth_accounts.sql` — Additive PostgreSQL DDL (`accounts`, `backup_methods`, `google_links`, `recovery_code_sets`, `recovery_codes`, `otp_challenges`, `auth_nonces`, `sessions`, `otp_rate_limits`, `dob_correction_requests`); preserves `0001` untouched.
+- `backend/day_backend/domain/auth_core.py` — Pure age/DOB boundary evaluator (`evaluate_age_declaration`, leap-day/UTC handling), OTP verification evaluator (`verify_otp`), E.164 normalization, HMAC/SHA-256 secret digests, CSPRNG recovery-code generation.
+- `backend/day_backend/application/auth_ports.py`, `auth_services.py` — Framework-free `AuthUnitOfWork`, `SmsProvider`, `GoogleTokenVerifier` ports and `AuthService` (onboarding start, phone OTP verify, Google link, recovery codes generate/acknowledge/regenerate, sign-in + new-device backup verify, restricted lost-phone recovery + phone replacement, logout, session revocation, DOB correction request, account deletion).
+- `backend/day_backend/adapters/postgres/auth_repository.py` — `PgAuthUnitOfWork` over Psycopg connections.
+- `backend/day_backend/transport/auth.py`, `auth_schemas.py`, `auth_app.py`, `app.py` — `SessionAccessBoundary`, `/auth/v1/*` FastAPI router + `create_auth_app()` (preserving `create_slice_app()` OpenAPI compatibility with `b01-connected-slice-openapi.yaml`), strict onboarding/new-device/recovery session guards on meetup routes, and `docs/api/auth-onboarding-openapi.yaml`.
+- `backend/dev_slice_server.py` — Explicit dev-only server wiring `AuthService`, `DeterministicTestSmsProvider`, and `DevGoogleTokenVerifier` alongside B01 meetup endpoints (never imported in release).
+- `backend/tests/test_auth_onboarding.py`, `backend/foundation_tests/test_auth_contract_yaml.py`, `backend/integration_tests/b01/test_auth_postgres.py`, `backend/integration_tests/b01/test_migrations.py` — Unit, transport, boundary/OpenAPI, and PostgreSQL 17 integration suites.
+
+### Android
+- `android/app/src/main/kotlin/com/day/scaffold/auth/` (`domain/AuthDomain.kt`, `data/HttpAuthRepository.kt`, `data/EncryptedSessionStore.kt`, `ui/AuthController.kt`, `ui/AuthScreens.kt`) — Onboarding (`DOBDeclarationScreen`, `PhoneEntryScreen`, `OTPEntryScreen`, `BackupSetupScreen`, `GoogleLinkScreen`, `RecoveryCodeSetupScreen`), sign-in & new-device backup verification (`SignInScreen`, `NewDeviceVerificationScreen`), restricted recovery (`RestrictedRecoveryScreen`), account settings (`DOBCorrectionRequestScreen`, `SessionManagementScreen`, logout/delete), Keystore AES-GCM encrypted session persistence (`EncryptedSessionStore`), and server-driven routing.
+- `android/app/src/main/kotlin/com/day/scaffold/meetup/` & `MainActivity.kt` — Account-scoped `SharedPrefsUnresolvedWithdrawalStore` (`{accountId}::{planId}::{requestId}`), live auth session provider into `HttpMeetupRepository`, `401` re-auth redirect, `MainActivity` fail-closed/live auth entry, and `debug` dev-server wiring (`DebugConnectedSliceActivity` / `DebugAuthJourneyActivity`).
+- `android/app/src/test/kotlin/com/day/scaffold/auth/AuthControllerTest.kt`, `MeetupControllerTest.kt` — JVM tests for onboarding, new-device gating, recovery restriction, account-scoped withdrawal guard preservation, encrypted session persistence, and `401` handling.
+
+### Executable acceptance criteria
+1. Backend unit/transport: `uv run --locked python -m pytest -W error` passes all existing B01 tests + new auth/onboarding tests.
+2. Foundation/OpenAPI: `uv run --locked --group quality python -m pytest -W error foundation_tests/` passes; `docs/api/openapi.yaml` git blob SHA-256 remains `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b` and `b01-connected-slice-openapi.yaml` + `auth-onboarding-openapi.yaml` match their respective FastAPI schemas.
+3. PostgreSQL 17 integration: `integration_tests/` passes against local PostgreSQL 17.4 (`0001` + `0002` migrations, persistence, collisions, session/rate-limit/recovery invariants).
+4. Android build, lint, unit tests, and APK permission check pass (`:app:assembleDebug :app:assembleRelease :app:lintDebug :app:lintRelease :app:testDebugUnitTest`, `test_scaffold_apk.py`).
+5. Connected emulator journey against FastAPI + disposable PostgreSQL 17.4 demonstrates `DOB + 18+ declaration -> phone OTP -> backup setup -> Discover -> interest -> withdrawal`, plus 200% font scale and TalkBack hierarchy checks on new auth screens.
+
+### Verification evidence (implementer-executed, 2026-11-29)
+- **Backend unit & transport (`uv 0.13.9`, CPython `3.12.16`):** `uv run --locked python -m pytest -W error` -> **602 passed** (includes all 595 B01 tests + 7 new auth/onboarding suites covering age/leap-day boundaries, incomplete onboarding, OTP expiry/replay/purpose-mismatch/non-resetting rate limits, recovery-code acknowledgment/single-use/regeneration, account/Google collisions without silent merging, new-device backup gate, restricted recovery + phone replacement, session revocation, cross-account isolation, DOB correction requests, account deletion, and DOB/phone omission from public responses/logs).
+- **Foundation & OpenAPI contracts:** `uv run --locked --group quality python -m pytest -W error foundation_tests/test_boundaries.py foundation_tests/test_slice_contract_yaml.py foundation_tests/test_auth_contract_yaml.py` -> **6 passed**. Frozen `HEAD:docs/api/openapi.yaml` git blob SHA-256 verified unchanged: `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`.
+- **PostgreSQL 17.4 integration suite:** Executed `integration_tests/b01` against a disposable local PostgreSQL 17.4 cluster via `scratch/run_pg17_integration.py` (Docker `/var/run/docker.sock` unavailable on Windows host) -> **13 passed** (`test_migrations`, `test_meetup_persistence`, `test_meetup_concurrency`, `test_transport_postgres`, `test_auth_postgres`).
+- **Android build, lint, unit tests, and APK check:** `./gradlew.bat :app:assembleDebug :app:assembleRelease :app:lintDebug :app:lintRelease :app:testDebugUnitTest :app:testReleaseUnitTest` -> **BUILD SUCCESSFUL** (111 tasks, 0 lint errors); `pytest -W error ../android/tests/test_scaffold_apk.py` -> **3 passed** (`INTERNET` + receiver permission only). Debug APK SHA-256: `d2fea1ab3f9ba1a86c67e83bbdde81e0476047d8810dabb0635fa510d3159c3c`; Release APK SHA-256: `3cb3686328b19eb5c68e2a5bf50ee3e3fa8500a969571d2fbf60f326e10dc17b`; release manifest verified free of `DebugConnectedSliceActivity`.
+- **Connected Android + FastAPI + disposable PostgreSQL 17.4 emulator journey:** Executed `android/tests/run_auth_onboarding.py --serial emulator-5554` against local PostgreSQL 17.4 (`AUTH_ONBOARDING_EMULATOR_PASSED`), verifying Welcome -> DOB + 18+ declaration -> phone OTP -> recovery codes + explicit acknowledgment -> Discover -> Express interest -> Withdrawal confirmation -> Confirmed withdrawn -> `am force-stop` process-loss restart reloading committed `Withdrawn` state via `EncryptedSessionStore`, plus `TalkBackService` bound (`TALKBACK_BOUND=True`). Evidence captured in `android/review-evidence/auth-onboarding/`.
+- **Known limits / unresolved gates:** Independent Codex Cloud review pending; live SMS provider, live Google OAuth web client ID, and human review of `dob_correction_requests` remain unconfigured/deferred (fail closed in production). Actual TalkBack swipe traversal and 200% system font-scale visual expansion after `settings put` delay remain to be checked interactively on-device.
+
+---
+
 # Active execution contract — B01 connected vertical slice
 
 - **Authority & lineage:** User-authorized connected vertical slice batch (2026-11-28) on isolated branch `implement/b01-connected-slice`, branched directly from preserved closed/unmerged PR #20 head `f1cf60117df5b9beb6f6e9c6029441dfea4a685d` (main baseline `86a5fa04c5158068b5ad2169072fec504879dcc9`). Preserves PR #20 ancestry (`implement/b01-persistence-service` remains closed/unmerged) and reuses its inherited persistence implementation + `PR20-R1`–`R4` corrections without treating correction logs as independent acceptance.
