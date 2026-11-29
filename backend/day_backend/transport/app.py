@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from day_backend.application.auth_services import AuthService
 from day_backend.application.models import (
     MeetupSummaryView,
     MutationOutcome,
@@ -27,10 +28,12 @@ from day_backend.transport.auth import (
     AuthenticationRequiredError,
     AuthenticationUnavailableError,
     FailClosedAccessBoundary,
+    SessionAccessBoundary,
     VerificationState,
     require_eligible_actor,
 )
-from day_backend.transport.fixtures import DEFAULT_FIXTURE_CATALOG, FixtureCatalog
+from day_backend.transport.auth_app import create_auth_router
+from day_backend.transport.fixtures import DEFAULT_FIXTURE_CATALOG, FixtureActorDisplay, FixtureCatalog
 from day_backend.transport.schemas import (
     AccessStatusResponse,
     CancelPlanResponse,
@@ -78,11 +81,25 @@ def _to_request_payload(req: RequestView) -> RequestRecordPayload:
     )
 
 
+def _resolve_actor_public(
+    actor_id: str,
+    catalog: FixtureCatalog,
+    auth_service: AuthService | None,
+) -> FixtureActorDisplay:
+    if auth_service is not None:
+        profile = auth_service.resolve_public_profile(actor_id)
+        if profile is not None:
+            return FixtureActorDisplay(display_name=profile.display_name, age=profile.age)
+    return catalog.resolve_actor(actor_id)
+
+
 def _to_meetup_payload(
-    summary: MeetupSummaryView, catalog: FixtureCatalog
+    summary: MeetupSummaryView,
+    catalog: FixtureCatalog,
+    auth_service: AuthService | None = None,
 ) -> MeetupSummaryPayload:
     display = catalog.resolve_meetup(summary.movie_id, summary.theatre_id)
-    organizer = catalog.resolve_actor(summary.organizer_id)
+    organizer = _resolve_actor_public(summary.organizer_id, catalog, auth_service)
     return MeetupSummaryPayload(
         plan_id=summary.plan.plan_id,
         title=display.title,
@@ -217,6 +234,8 @@ def create_slice_app(
     access_boundary: AccessBoundary | None = None,
     catalog: FixtureCatalog | None = None,
     dev_fixture_router: APIRouter | None = None,
+    auth_service: AuthService | None = None,
+    include_auth_routes: bool = False,
 ) -> FastAPI:
     """Create the FastAPI application for the B01 connected vertical slice."""
     app = FastAPI(
@@ -231,7 +250,15 @@ def create_slice_app(
         redoc_url=None,
         openapi_url=None,
     )
-    boundary: AccessBoundary = access_boundary or FailClosedAccessBoundary()
+    boundary: AccessBoundary = (
+        access_boundary
+        if access_boundary is not None
+        else (
+            SessionAccessBoundary(auth_service)
+            if auth_service is not None
+            else FailClosedAccessBoundary()
+        )
+    )
     resolved_catalog = catalog or DEFAULT_FIXTURE_CATALOG
 
     @app.exception_handler(HTTPException)
@@ -323,6 +350,9 @@ def create_slice_app(
         eligible = (
             actor.mobile_verified
             and actor.adult_declaration_accepted
+            and actor.backup_established
+            and actor.backup_verified
+            and actor.session_scope == "full"
             and actor.verification_state is VerificationState.ELIGIBLE
             and actor.declared_age is not None
             and actor.declared_age >= 18
@@ -358,7 +388,7 @@ def create_slice_app(
                 MutationOutcome.CONTENTION, res.reason, private_resource=False
             )
         return MeetupListResponse(
-            meetups=[_to_meetup_payload(m, resolved_catalog) for m in res.meetups]
+            meetups=[_to_meetup_payload(m, resolved_catalog, auth_service) for m in res.meetups]
         )
 
     @app.get(
@@ -393,7 +423,7 @@ def create_slice_app(
                 MutationOutcome.CONTENTION, res.reason, private_resource=False
             )
         assert res.meetup is not None
-        return MeetupDetailResponse(meetup=_to_meetup_payload(res.meetup, resolved_catalog))
+        return MeetupDetailResponse(meetup=_to_meetup_payload(res.meetup, resolved_catalog, auth_service))
 
     @app.get(
         "/slice/v1/meetups/{plan_id}/my-request",
@@ -551,7 +581,7 @@ def create_slice_app(
         assert res.plan is not None
         payloads = []
         for req in res.requests:
-            actor_info = resolved_catalog.resolve_actor(req.requester_id)
+            actor_info = _resolve_actor_public(req.requester_id, resolved_catalog, auth_service)
             payloads.append(
                 OrganizerRequestPayload(
                     request_id=req.request_id,
@@ -773,6 +803,11 @@ def create_slice_app(
             cancelled_at=res.cancelled_at,
             plan_version=res.plan_version,
             updated_at=res.updated_at,
+        )
+
+    if include_auth_routes or auth_service is not None:
+        app.include_router(
+            create_auth_router(auth_service=auth_service, access_boundary=boundary)
         )
 
     if dev_fixture_router is not None:

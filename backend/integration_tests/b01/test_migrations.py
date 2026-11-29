@@ -96,16 +96,22 @@ def test_apply_reapply_and_detect_changed_migration(
                 ).fetchone()
             assert before == (None, None, None)
             first = apply_migrations(conn, migrations_dir=mig_dir)
-        assert first.applied_versions == ("0001_b01_plans_and_requests.sql",)
+        assert first.applied_versions == (
+            "0001_b01_plans_and_requests.sql",
+            "0002_auth_accounts.sql",
+        )
         assert first.skipped_versions == ()
 
         # Repeat application on a fresh connection is a safe no-op.
         with _connect_isolated(postgres_server, db_name, monkeypatch) as conn:
             second = apply_migrations(conn, migrations_dir=mig_dir)
         assert second.applied_versions == ()
-        assert second.skipped_versions == ("0001_b01_plans_and_requests.sql",)
+        assert second.skipped_versions == (
+            "0001_b01_plans_and_requests.sql",
+            "0002_auth_accounts.sql",
+        )
 
-        # Verify created tables and unique lifetime constraint exist on fresh connection.
+        # Verify created tables and unique constraints exist on fresh connection.
         with _connect_isolated(postgres_server, db_name, monkeypatch) as conn:
             with conn.transaction():
                 constraints = {
@@ -114,7 +120,12 @@ def test_apply_reapply_and_detect_changed_migration(
                         "SELECT conname FROM pg_constraint WHERE conrelid = 'public.join_requests'::regclass"
                     ).fetchall()
                 }
+                auth_reg = conn.execute(
+                    "SELECT to_regclass('public.accounts'), to_regclass('public.sessions'), "
+                    "to_regclass('public.recovery_code_sets'), to_regclass('public.dob_correction_requests')"
+                ).fetchone()
         assert "uq_join_requests_plan_requester" in constraints
+        assert all(tbl is not None for tbl in auth_reg)
 
         # Modifying an already-applied migration fails cleanly without modifying bookkeeping.
         sql_path = mig_dir / "0001_b01_plans_and_requests.sql"

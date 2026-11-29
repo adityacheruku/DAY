@@ -1,0 +1,1531 @@
+openapi: 3.1.0
+info:
+  title: Day Auth & Onboarding API
+  description: Account onboarding, mobile OTP verification, backup sign-in methods,
+    and restricted lost-phone recovery for Day.
+  version: 0.1.0
+paths:
+  /auth/v1/onboarding/start:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Start Onboarding
+      operationId: start_onboarding_auth_v1_onboarding_start_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OnboardingStartRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingStartResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /auth/v1/onboarding/phone/request-otp:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Request Onboarding Phone Otp
+      operationId: request_onboarding_phone_otp_auth_v1_onboarding_phone_request_otp_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneOtpRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpDispatchResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/onboarding/phone/verify-otp:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Verify Onboarding Phone Otp
+      operationId: verify_onboarding_phone_otp_auth_v1_onboarding_phone_verify_otp_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneOtpVerifyRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingPhoneVerifyResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/auth/nonce:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Issue Auth Nonce
+      operationId: issue_auth_nonce_auth_v1_auth_nonce_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthNonceRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthNonceResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/onboarding/backup/link-google:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Link Google Backup
+      operationId: link_google_backup_auth_v1_onboarding_backup_link_google_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LinkGoogleRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupSetupResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/onboarding/backup/recovery-codes/generate:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Generate Recovery Codes
+      operationId: generate_recovery_codes_auth_v1_onboarding_backup_recovery_codes_generate_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecoveryCodesGenerateResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/onboarding/backup/recovery-codes/acknowledge:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Acknowledge Recovery Codes
+      operationId: acknowledge_recovery_codes_auth_v1_onboarding_backup_recovery_codes_acknowledge_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupSetupResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/signin/request-otp:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Request Signin Otp
+      operationId: request_signin_otp_auth_v1_signin_request_otp_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneOtpRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpDispatchResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /auth/v1/signin/verify-otp:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Verify Signin Otp
+      operationId: verify_signin_otp_auth_v1_signin_verify_otp_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SigninVerifyRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SigninVerifyResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /auth/v1/signin/new-device/verify-backup:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Verify New Device Backup
+      operationId: verify_new_device_backup_auth_v1_signin_new_device_verify_backup_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyNewDeviceBackupRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleStatusResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/account/status:
+    get:
+      tags:
+      - auth-onboarding
+      summary: Get Account Status
+      operationId: get_account_status_auth_v1_account_status_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountStatusResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/account/logout:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Logout
+      operationId: logout_auth_v1_account_logout_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleStatusResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/account/revoke-session:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Revoke Session
+      operationId: revoke_session_auth_v1_account_revoke_session_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevokeSessionRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleStatusResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/account/sessions:
+    get:
+      tags:
+      - auth-onboarding
+      summary: List Sessions
+      operationId: list_sessions_auth_v1_account_sessions_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionListResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/account/dob-correction-request:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Submit Dob Correction Request
+      operationId: submit_dob_correction_request_auth_v1_account_dob_correction_request_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DobCorrectionRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DobCorrectionResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/account/delete:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Delete Account
+      operationId: delete_account_auth_v1_account_delete_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimpleStatusResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '404':
+          description: Not Found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/recovery/start:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Start Recovery
+      operationId: start_recovery_auth_v1_recovery_start_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecoveryStartRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecoveryStartResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /auth/v1/recovery/phone-replace/request-otp:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Request Phone Replace Otp
+      operationId: request_phone_replace_otp_auth_v1_recovery_phone_replace_request_otp_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneReplaceOtpRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OtpDispatchResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /auth/v1/recovery/phone-replace:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Complete Phone Replace
+      operationId: complete_phone_replace_auth_v1_recovery_phone_replace_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneReplaceRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhoneReplaceResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+components:
+  schemas:
+    AccountStatusResponse:
+      properties:
+        account_id:
+          type: string
+          title: Account Id
+        session_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Session Id
+        display_name:
+          type: string
+          title: Display Name
+        declared_age:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Declared Age
+        mobile_verified:
+          type: boolean
+          title: Mobile Verified
+        backup_established:
+          type: boolean
+          title: Backup Established
+        backup_method:
+          anyOf:
+          - type: string
+            enum:
+            - google
+            - recovery_codes
+          - type: 'null'
+          title: Backup Method
+        backup_verified:
+          type: boolean
+          title: Backup Verified
+        session_scope:
+          type: string
+          title: Session Scope
+        verification_state:
+          type: string
+          title: Verification State
+        access_eligible:
+          type: boolean
+          title: Access Eligible
+      additionalProperties: false
+      type: object
+      required:
+      - account_id
+      - session_id
+      - display_name
+      - declared_age
+      - mobile_verified
+      - backup_established
+      - backup_verified
+      - session_scope
+      - verification_state
+      - access_eligible
+      title: AccountStatusResponse
+    AuthNonceRequest:
+      properties:
+        purpose:
+          type: string
+          enum:
+          - link_google
+          - new_device_backup
+          - recovery_start
+          title: Purpose
+      additionalProperties: false
+      type: object
+      required:
+      - purpose
+      title: AuthNonceRequest
+    AuthNonceResponse:
+      properties:
+        nonce:
+          type: string
+          title: Nonce
+        expires_in_seconds:
+          type: integer
+          title: Expires In Seconds
+      additionalProperties: false
+      type: object
+      required:
+      - nonce
+      - expires_in_seconds
+      title: AuthNonceResponse
+    BackupSetupResponse:
+      properties:
+        method:
+          type: string
+          enum:
+          - google
+          - recovery_codes
+          title: Method
+        onboarding_complete:
+          type: boolean
+          title: Onboarding Complete
+      additionalProperties: false
+      type: object
+      required:
+      - method
+      - onboarding_complete
+      title: BackupSetupResponse
+    DobCorrectionRequest:
+      properties:
+        requested_dob:
+          type: string
+          format: date
+          title: Requested Dob
+        reason:
+          type: string
+          maxLength: 2000
+          minLength: 1
+          title: Reason
+      additionalProperties: false
+      type: object
+      required:
+      - requested_dob
+      - reason
+      title: DobCorrectionRequest
+    DobCorrectionResponse:
+      properties:
+        request_id:
+          type: string
+          title: Request Id
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+          title: Status
+      additionalProperties: false
+      type: object
+      required:
+      - request_id
+      - status
+      title: DobCorrectionResponse
+    ErrorEnvelope:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+        retry_supported:
+          type: boolean
+          title: Retry Supported
+          default: false
+        appeal_supported:
+          type: boolean
+          title: Appeal Supported
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - code
+      - message
+      title: ErrorEnvelope
+    LinkGoogleRequest:
+      properties:
+        id_token:
+          type: string
+          maxLength: 8192
+          minLength: 1
+          title: Id Token
+        nonce:
+          type: string
+          maxLength: 256
+          minLength: 1
+          title: Nonce
+      additionalProperties: false
+      type: object
+      required:
+      - id_token
+      - nonce
+      title: LinkGoogleRequest
+    OnboardingPhoneVerifyResponse:
+      properties:
+        phone_verified:
+          type: boolean
+          title: Phone Verified
+        next_step:
+          type: string
+          const: backup_setup
+          title: Next Step
+      additionalProperties: false
+      type: object
+      required:
+      - phone_verified
+      - next_step
+      title: OnboardingPhoneVerifyResponse
+    OnboardingStartRequest:
+      properties:
+        display_name:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Display Name
+        declared_dob:
+          type: string
+          format: date
+          title: Declared Dob
+        adult_declaration_accepted:
+          type: boolean
+          title: Adult Declaration Accepted
+        device_fingerprint:
+          anyOf:
+          - type: string
+            maxLength: 256
+          - type: 'null'
+          title: Device Fingerprint
+      additionalProperties: false
+      type: object
+      required:
+      - display_name
+      - declared_dob
+      - adult_declaration_accepted
+      title: OnboardingStartRequest
+    OnboardingStartResponse:
+      properties:
+        account_id:
+          type: string
+          title: Account Id
+        session_token:
+          type: string
+          title: Session Token
+        session_id:
+          type: string
+          title: Session Id
+        calculated_age:
+          type: integer
+          title: Calculated Age
+        next_step:
+          type: string
+          const: phone_verification
+          title: Next Step
+      additionalProperties: false
+      type: object
+      required:
+      - account_id
+      - session_token
+      - session_id
+      - calculated_age
+      - next_step
+      title: OnboardingStartResponse
+    OtpDispatchResponse:
+      properties:
+        challenge_id:
+          type: string
+          title: Challenge Id
+        expires_in_seconds:
+          type: integer
+          title: Expires In Seconds
+      additionalProperties: false
+      type: object
+      required:
+      - challenge_id
+      - expires_in_seconds
+      title: OtpDispatchResponse
+    PhoneOtpRequest:
+      properties:
+        phone_e164:
+          type: string
+          maxLength: 20
+          minLength: 6
+          title: Phone E164
+      additionalProperties: false
+      type: object
+      required:
+      - phone_e164
+      title: PhoneOtpRequest
+    PhoneOtpVerifyRequest:
+      properties:
+        phone_e164:
+          type: string
+          maxLength: 20
+          minLength: 6
+          title: Phone E164
+        otp_code:
+          type: string
+          maxLength: 12
+          minLength: 4
+          title: Otp Code
+      additionalProperties: false
+      type: object
+      required:
+      - phone_e164
+      - otp_code
+      title: PhoneOtpVerifyRequest
+    PhoneReplaceOtpRequest:
+      properties:
+        new_phone_e164:
+          type: string
+          maxLength: 20
+          minLength: 6
+          title: New Phone E164
+      additionalProperties: false
+      type: object
+      required:
+      - new_phone_e164
+      title: PhoneReplaceOtpRequest
+    PhoneReplaceRequest:
+      properties:
+        new_phone_e164:
+          type: string
+          maxLength: 20
+          minLength: 6
+          title: New Phone E164
+        otp_code:
+          type: string
+          maxLength: 12
+          minLength: 4
+          title: Otp Code
+      additionalProperties: false
+      type: object
+      required:
+      - new_phone_e164
+      - otp_code
+      title: PhoneReplaceRequest
+    PhoneReplaceResponse:
+      properties:
+        status:
+          type: string
+          const: replaced
+          title: Status
+        session_token:
+          type: string
+          title: Session Token
+        session_id:
+          type: string
+          title: Session Id
+      additionalProperties: false
+      type: object
+      required:
+      - status
+      - session_token
+      - session_id
+      title: PhoneReplaceResponse
+    RecoveryCodesGenerateResponse:
+      properties:
+        set_id:
+          type: string
+          title: Set Id
+        recovery_codes:
+          items:
+            type: string
+          type: array
+          title: Recovery Codes
+        acknowledged:
+          type: boolean
+          title: Acknowledged
+      additionalProperties: false
+      type: object
+      required:
+      - set_id
+      - recovery_codes
+      - acknowledged
+      title: RecoveryCodesGenerateResponse
+    RecoveryStartRequest:
+      properties:
+        method:
+          type: string
+          enum:
+          - google
+          - recovery_codes
+          title: Method
+        google_id_token:
+          anyOf:
+          - type: string
+            maxLength: 8192
+          - type: 'null'
+          title: Google Id Token
+        nonce:
+          anyOf:
+          - type: string
+            maxLength: 256
+          - type: 'null'
+          title: Nonce
+        phone_e164:
+          anyOf:
+          - type: string
+            maxLength: 20
+          - type: 'null'
+          title: Phone E164
+        recovery_code:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Recovery Code
+        device_fingerprint:
+          anyOf:
+          - type: string
+            maxLength: 256
+          - type: 'null'
+          title: Device Fingerprint
+      additionalProperties: false
+      type: object
+      required:
+      - method
+      title: RecoveryStartRequest
+    RecoveryStartResponse:
+      properties:
+        session_token:
+          type: string
+          title: Session Token
+        session_id:
+          type: string
+          title: Session Id
+        session_scope:
+          type: string
+          const: recovery_restricted
+          title: Session Scope
+        next_step:
+          type: string
+          const: phone_replace
+          title: Next Step
+      additionalProperties: false
+      type: object
+      required:
+      - session_token
+      - session_id
+      - session_scope
+      - next_step
+      title: RecoveryStartResponse
+    RevokeSessionRequest:
+      properties:
+        session_id:
+          anyOf:
+          - type: string
+            maxLength: 128
+          - type: 'null'
+          title: Session Id
+        revoke_all_other:
+          type: boolean
+          title: Revoke All Other
+          default: false
+      additionalProperties: false
+      type: object
+      title: RevokeSessionRequest
+    SessionItemPayload:
+      properties:
+        session_id:
+          type: string
+          title: Session Id
+        session_scope:
+          type: string
+          title: Session Scope
+        backup_verified:
+          type: boolean
+          title: Backup Verified
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+        is_current:
+          type: boolean
+          title: Is Current
+      additionalProperties: false
+      type: object
+      required:
+      - session_id
+      - session_scope
+      - backup_verified
+      - created_at
+      - expires_at
+      - is_current
+      title: SessionItemPayload
+    SessionListResponse:
+      properties:
+        sessions:
+          items:
+            $ref: '#/components/schemas/SessionItemPayload'
+          type: array
+          title: Sessions
+      additionalProperties: false
+      type: object
+      required:
+      - sessions
+      title: SessionListResponse
+    SigninVerifyRequest:
+      properties:
+        phone_e164:
+          type: string
+          maxLength: 20
+          minLength: 6
+          title: Phone E164
+        otp_code:
+          type: string
+          maxLength: 12
+          minLength: 4
+          title: Otp Code
+        device_fingerprint:
+          anyOf:
+          - type: string
+            maxLength: 256
+          - type: 'null'
+          title: Device Fingerprint
+      additionalProperties: false
+      type: object
+      required:
+      - phone_e164
+      - otp_code
+      title: SigninVerifyRequest
+    SigninVerifyResponse:
+      properties:
+        account_id:
+          type: string
+          title: Account Id
+        session_token:
+          type: string
+          title: Session Token
+        session_id:
+          type: string
+          title: Session Id
+        backup_verification_required:
+          type: boolean
+          title: Backup Verification Required
+        backup_method:
+          anyOf:
+          - type: string
+            enum:
+            - google
+            - recovery_codes
+          - type: 'null'
+          title: Backup Method
+        next_step:
+          type: string
+          enum:
+          - backup_setup
+          - verify_backup
+          title: Next Step
+      additionalProperties: false
+      type: object
+      required:
+      - account_id
+      - session_token
+      - session_id
+      - backup_verification_required
+      - next_step
+      title: SigninVerifyResponse
+    SimpleStatusResponse:
+      properties:
+        status:
+          type: string
+          title: Status
+      additionalProperties: false
+      type: object
+      required:
+      - status
+      title: SimpleStatusResponse
+    VerifyNewDeviceBackupRequest:
+      properties:
+        google_id_token:
+          anyOf:
+          - type: string
+            maxLength: 8192
+          - type: 'null'
+          title: Google Id Token
+        nonce:
+          anyOf:
+          - type: string
+            maxLength: 256
+          - type: 'null'
+          title: Nonce
+        recovery_code:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Recovery Code
+      additionalProperties: false
+      type: object
+      title: VerifyNewDeviceBackupRequest
+  securitySchemes:
+    BearerAuth:
+      type: http
+      description: Opaque session Bearer token.
+      scheme: bearer
