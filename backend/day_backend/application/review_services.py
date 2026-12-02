@@ -48,7 +48,7 @@ class ReviewerDobCorrectionDetail:
     request_id: str
     account_id: str
     current_dob: date
-    requested_dob: date
+    requested_dob: date | None
     reason: str
     account_created_at: datetime
     status: str
@@ -333,26 +333,22 @@ class DobReviewService:
                         reason=AuthReason.DOB_CORRECTION_ALREADY_DECIDED,
                     )
 
+                if req.requested_dob is None:
+                    return ReviewerDetailResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.INVALID_INPUT)
                 now = tx.read_clock()
                 current_eval = evaluate_age_declaration(account.declared_dob, now)
                 was_under_18 = account.age_restricted or (current_eval.kind is not AgeKind.ACCEPTED)
                 requested_eval = evaluate_age_declaration(req.requested_dob, now)
                 becomes_adult = requested_eval.kind is AgeKind.ACCEPTED
 
-                if decision == "approve" and was_under_18 and becomes_adult:
-                    # Reject upward under-18 -> 18+ transition by default until approved age verification exists.
-                    return ReviewerDetailResult(
-                        outcome=AuthOutcome.REJECTED,
-                        reason=AuthReason.UPWARD_AGE_CORRECTION_BLOCKED,
-                    )
-
-                if decision == "reject":
+                blocked_upward = decision == "approve" and was_under_18 and becomes_adult
+                if decision == "reject" or blocked_upward:
                     decided = tx.decide_dob_correction_request(
                         request_id=req.request_id,
                         status="rejected",
                         reviewed_by=reviewer_id,
                         reviewed_at=now,
-                        outcome_reason="rejected_by_reviewer",
+                        outcome_reason=("upward_age_correction_blocked" if blocked_upward else "rejected_by_reviewer"),
                         reviewer_note=cleaned_note,
                         previous_dob=account.declared_dob,
                     )

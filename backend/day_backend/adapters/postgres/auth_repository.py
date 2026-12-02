@@ -1036,7 +1036,7 @@ class PgAuthTransaction:
     ) -> DobCorrectionRequestRecord | None:
         row = self._conn.execute(
             "UPDATE dob_correction_requests SET status = %s, reviewed_by = %s::uuid, "
-            "reviewed_at = %s, outcome_reason = %s, reviewer_note = %s, previous_dob = %s "
+            "reviewed_at = %s, outcome_reason = %s, reviewer_note = %s, previous_dob = NULL, requested_dob = NULL "
             "WHERE request_id = %s::uuid AND status = 'pending' "
             f"RETURNING {_DOB_REQ_COLS}",
             (
@@ -1045,7 +1045,6 @@ class PgAuthTransaction:
                 reviewed_at,
                 outcome_reason,
                 reviewer_note,
-                previous_dob,
                 request_id,
             ),
         ).fetchone()

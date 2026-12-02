@@ -490,7 +490,7 @@ class AuthControllerTest {
     }
 
     @Test
-    fun `PR22-R8 blank baseUrl rejected, SavedStateHandle retains pending session across process recreation, and authEpoch discards stale in-flight auth response`() {
+    fun `PR22-R8 blank baseUrl rejected, pending token stays in memory, and authEpoch discards stale in-flight auth response`() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             // 1. EncryptedSessionStore rejects blank baseUrl cleanly
@@ -540,26 +540,20 @@ class AuthControllerTest {
             awaitAuth(ctrl1) { !it.isBusy && it.hasPendingSessionSave }
             assertTrue(ctrl1.uiState.value.pendingSessionOneTimeWarning)
 
-            // Recreate controller with same SavedStateHandle (simulating OS process recreation while storage still fails)
+            // Instance state never contains the token, and a new retention object cannot recover it.
+            assertNull(savedStateHandle.get<String>("day_pending_session_token"))
+            assertNull(SavedStatePendingSessionRetention(savedStateHandle).readPending().first)
             failReadAfterRequest = false
-            val retention2 = SavedStatePendingSessionRetention(savedStateHandle)
-            val ctrl2 = AuthController(HttpAuthRepository(store), store, scope, pendingRetention = retention2)
-            ctrl2.bootstrap()
-            assertTrue(ctrl2.uiState.value.hasPendingSessionSave)
-            assertTrue(ctrl2.uiState.value.pendingSessionOneTimeWarning)
-
-            // Storage recovers on recreated controller -> retrySavePendingSession completes recovery!
             allowSave = true
-            ctrl2.retrySavePendingSession()
-            awaitAuth(ctrl2) { !it.isBusy && !it.hasPendingSessionSave && it.stage == AuthStage.RESTRICTED_RECOVERY }
+            ctrl1.retrySavePendingSession()
+            awaitAuth(ctrl1) { !it.isBusy && !it.hasPendingSessionSave && it.stage == AuthStage.RESTRICTED_RECOVERY }
             assertEquals("rec-one-time.secret", backing?.sessionToken)
 
-            // Discard pending clears SavedStateHandle entries cleanly
             allowSave = false
-            retention2.savePending(StoredAuthSession("http://127.0.0.1:$port", "temp.sec"), oneTimeCredentialConsumed = true)
-            ctrl2.discardPendingSession()
-            assertNull(retention2.readPending().first)
-            assertFalse(ctrl2.uiState.value.hasPendingSessionSave)
+            retention1.savePending(StoredAuthSession("http://127.0.0.1:$port", "temp.sec"), oneTimeCredentialConsumed = true)
+            ctrl1.discardPendingSession()
+            assertNull(retention1.readPending().first)
+            assertFalse(ctrl1.uiState.value.hasPendingSessionSave)
 
             // 3. Stale in-flight /account/status response discarded when authEpoch advances (startCreateAccount)
             val delayLatch = java.util.concurrent.CountDownLatch(1)
@@ -613,10 +607,13 @@ class AuthControllerTest {
 
             val store = InMemorySessionStore(StoredAuthSession("http://127.0.0.1:$port", "tok.sec"))
             var returnAgeRestricted = false
+            var returnPendingBackup = false
             responder = { method, path, _ ->
                 when {
                     method == "GET" && path == "/auth/v1/account/status" ->
-                        if (returnAgeRestricted) {
+                        if (returnPendingBackup) {
+                            200 to """{"account_id":"acc-minor","session_id":"sid-m","display_name":"Min","declared_age":17,"mobile_verified":true,"backup_established":true,"backup_method":"recovery_codes","backup_verified":false,"session_scope":"new_device_pending_backup","verification_state":"age_restricted","access_eligible":false}"""
+                        } else if (returnAgeRestricted) {
                             200 to """{"account_id":"acc-minor","session_id":"sid-m","display_name":"Min","declared_age":17,"mobile_verified":true,"backup_established":true,"backup_method":"recovery_codes","backup_verified":true,"session_scope":"full_access","verification_state":"age_restricted","access_eligible":false,"latest_dob_correction":{"request_id":"req-1","status":"approved","created_at":"2026-12-01T10:00:00Z","reviewed_at":"2026-12-02T10:00:00Z","outcome_message":"Confirmed under 18."}}"""
                         } else {
                             200 to """{"account_id":"acc-ok","session_id":"sid-ok","display_name":"Maya","declared_age":26,"mobile_verified":true,"backup_established":true,"backup_method":"recovery_codes","backup_verified":true,"session_scope":"full_access","verification_state":"eligible","access_eligible":true}"""
@@ -639,7 +636,12 @@ class AuthControllerTest {
             awaitAuth(authCtrl) { it.stage == AuthStage.OTP_ENTRY }
             assertEquals("whatsapp", authCtrl.uiState.value.otpChannel)
 
-            // Age-restricted account routes to AGE_RESTRICTED, shows latestDobCorrection, and returnToMeetups stays AGE_RESTRICTED
+            // Even when age-restricted, finish backup verification first on a new device.
+            returnPendingBackup = true
+            authCtrl.refreshAccountStatus()
+            awaitAuth(authCtrl) { !it.isBusy && it.stage == AuthStage.NEW_DEVICE_BACKUP }
+            returnPendingBackup = false
+            // A full age-restricted session routes to the restricted account screen.
             returnAgeRestricted = true
             authCtrl.refreshAccountStatus()
             awaitAuth(authCtrl) { !it.isBusy && it.stage == AuthStage.AGE_RESTRICTED }

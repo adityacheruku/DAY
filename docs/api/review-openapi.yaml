@@ -352,8 +352,10 @@ components:
           format: date
           title: Current Dob
         requested_dob:
-          type: string
-          format: date
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
           title: Requested Dob
         reason:
           type: string

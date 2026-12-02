@@ -118,7 +118,7 @@ class RecoveryCodeSetRecord:
 class DobCorrectionRequestRecord:
     request_id: str
     account_id: str
-    requested_dob: date
+    requested_dob: date | None
     reason: str
     status: str
     created_at: datetime

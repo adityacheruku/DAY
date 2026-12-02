@@ -382,6 +382,9 @@ def test_restricted_dob_review_30day_limit_upward_block_and_under18_meetup_clean
         assert dec.status_code == 200
         assert dec.json()["status"] == "approved"
         assert dec.json()["account_age_restricted"] is True
+        assert dec.json()["requested_dob"] is None
+        persisted = next(d for d in st.dob_corrections if d.request_id == corr1_id)
+        assert persisted.requested_dob is None and persisted.previous_dob is None
 
         # Meetup access revoked (403 age_restricted); upcoming hosted plan cancelled; approved request withdrawn & seat released; host sees Unavailable
         assert client.get("/slice/v1/meetups", headers=hg).status_code == 403
@@ -424,13 +427,10 @@ def test_restricted_dob_review_30day_limit_upward_block_and_under18_meetup_clean
             json={"decision": "approve"},
             headers=hr2,
         )
-        assert bad_approve.status_code == 409
-        assert bad_approve.json()["code"] == "upward_age_correction_blocked"
-        assert client.post(
-            f"/review/v1/dob-corrections/{up_id}/decide",
-            json={"decision": "reject", "reviewer_note": "No verified ID flow."},
-            headers=hr2,
-        ).status_code == 200
+        assert bad_approve.status_code == 200
+        assert bad_approve.json()["status"] == "rejected"
+        assert bad_approve.json()["outcome_reason"] == "upward_age_correction_blocked"
+        assert client.get("/auth/v1/account/status", headers=hg).json()["latest_dob_correction"]["status"] == "rejected"
 
         # Audit events recorded queue_viewed, detail_viewed, approved, rejected with zero PII/DOB in logs
         audits = client.get("/review/v1/audit-events", headers=hr2).json()["events"]

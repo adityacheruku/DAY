@@ -29,3 +29,29 @@ Implemented on `implement/auth-onboarding` (building on remote head `ea81e073c70
 - Android debug + release build, lint, APK permissions, and JVM tests: `BUILD SUCCESSFUL` (`:app:assembleDebug :app:assembleRelease :app:lintDebug :app:lintRelease :app:testDebugUnitTest :app:testReleaseUnitTest`), `3 passed` (`test_scaffold_apk.py`), `9/9` `AuthControllerTest` + `10/10` `MeetupControllerTest` in both Debug and Release.
 
 **Status:** Ready for independent Codex Cloud review. Live provider credentials, Play Services runtime OAuth, manual TalkBack/scaling on the final APK, legal/privacy sign-off, merge, and deployment remain external/unverified.
+
+## 2 December 2026: Codex correction and closure handoff
+
+User directed Codex to make changes and close PR #22. This action closes the PR **without merging**; closure is not acceptance, independent review, deployment, or evidence of production readiness. Source baseline for this correction is `5ff5de30e2082c0afb319b7624a9558ca4ea2b33`, based on `39691b976f3a6fa899686e4fa19dc0533c33b031`. The correction commit and final remote state must be obtained from the PR metadata; this file is committed in that correction.
+
+### Finding disposition
+
+- **PR22-D1 — mitigated, requires independent verification:** Pending session credentials are held in memory, never written into `SavedStateHandle`; keys from the prior implementation are removed on initialization. Process death can still lose a session issued after consumption of a one-time recovery code. Do not claim durable recovery or that prior snapshots have been erased from every system state. A secure recovery protocol for this situation is still needed.
+- **PR22-D2 — corrected in source, Android verification pending:** A `new_device_pending_backup` session reaches backup verification before the age-restricted screen. An Android test was updated/added but has not been run here.
+- **PR22-D3 — OPEN, P1:** An unauthenticated caller can distinguish known phone numbers from unknown numbers through provider, cooldown, and related response behavior; timing also needs evaluation. No fix is claimed. A complete correction must normalize account-dependent externally visible responses and address timing and abuse budgets without reporting fake delivery as confirmed.
+- **PR22-D4 — corrected in source:** An attempted upward under-18-to-adult approval records a rejected decision with `upward_age_correction_blocked` and a rejection audit event; owner status shows the decision. A synthetic backend regression was run.
+- **PR22-D5 — corrected in source, PostgreSQL verification pending:** Migration 0004 clears historical DOB copies for decided requests and allows `requested_dob` to be null after decision. New decisions immediately clear requested and previous DOB copies; pending requests retain the requested DOB for review. The restricted review API and its contract now allow a null historical requested DOB. Free-text request reasons and notes still follow the existing configured retention policy and may contain personal information; operations must set and exercise an approved retention process. A synthetic in-memory regression was run. Migration 0004 must be applied before this code; no migration was run here.
+- **PR22-D6 — corrected in source, PostgreSQL verification pending:** Migration 0004 invalidates all unconsumed challenges at upgrade because legacy random-code hashes cannot be resent as derived codes. Users with pending codes must request a fresh challenge. No SQL execution was performed here.
+- **Reviewer interface — OPEN:** A restricted queue/detail/decision UI and operational reviewer provisioning were not implemented by this correction. Backend reviewer endpoints alone do not fulfill that requested interface.
+
+### Verification actually performed
+
+- `UV_CACHE_DIR=/tmp/day-uv-cache UV_PYTHON_INSTALL_DIR=/tmp/day-uv-python uv run --locked --group quality python -m pytest -W error -q tests foundation_tests` in `backend/`: **631 passed in 3.18s** before the final additional assertion; the assertion was then covered by the focused run below.
+- Same environment and toolchain: `uv run --locked --group quality python -m pytest -W error -q tests/test_auth_blockers.py foundation_tests/test_review_contract_yaml.py`: **6 passed in 0.92s**, including the added DOB-redaction assertion. Runtime selected CPython 3.12.16 through uv; fake providers and synthetic data only.
+- `uv run --locked --group postgres python -m pytest -W error -q integration_tests/b01/test_migrations.py`: **2 setup errors**, because the local Docker fixture could not create the pinned PostgreSQL image; no PostgreSQL assertions executed. This is not a pass. No container image was pulled as part of this correction.
+- `git diff --check` passed. `HEAD:docs/api/openapi.yaml` SHA-256 was `f39e36a7d4ae7014207e56905a2463703035bd6284d3720e2324778487f3333b`, matching the frozen baseline.
+- Android build, Android tests, APK checks, emulator, TalkBack and 100%/200% layout were **not run**: the configured Android SDK/adb were unavailable in this environment. Android test source was changed but its execution is unverified. No Daybreak, security scan, external provider, real identities, hosted CI, production configuration or deployment was used.
+
+### Required follow-up
+
+Resolve and independently review PR22-D3; design safe one-time recovery after process death; implement or explicitly defer the authorized reviewer UI; run the migration and concurrency suite with pinned PostgreSQL, Android build/tests and accessible device checks; review new nullable reviewer contract and migration with operators. Live WhatsApp delivery, Google client IDs and verifier configuration, authentication policy and reviewer provisioning remain separate production prerequisites. The owner must decide whether to reopen this PR or carry work in a successor; closing unmerged does not transfer its commits into `main`.

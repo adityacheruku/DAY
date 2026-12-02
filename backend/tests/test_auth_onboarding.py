@@ -517,7 +517,8 @@ class _AuthTx:
                     reviewed_at=reviewed_at,
                     outcome_reason=outcome_reason,
                     reviewer_note=reviewer_note,
-                    previous_dob=previous_dob,
+                    previous_dob=None,
+                    requested_dob=None,
                 )
                 self._st.dob_corrections[i] = updated
                 return updated

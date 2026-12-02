@@ -30,7 +30,7 @@ class ReviewerDobCorrectionItem(BaseModel):
     request_id: str
     account_id: str
     current_dob: date
-    requested_dob: date
+    requested_dob: date | None
     reason: str
     account_created_at: datetime
     status: Literal["pending", "approved", "rejected"]

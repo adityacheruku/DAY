@@ -180,11 +180,11 @@ class AuthController(
     private fun applyServerAccountStatus(status: AccountStatus) {
         val targetStage = when {
             status.sessionScope == "recovery_restricted" -> AuthStage.RESTRICTED_RECOVERY
+            status.sessionScope == "new_device_pending_backup" -> AuthStage.NEW_DEVICE_BACKUP
             status.verificationState == "age_restricted" -> AuthStage.AGE_RESTRICTED
             !status.mobileVerified -> AuthStage.PHONE_ENTRY
             !status.backupEstablished -> AuthStage.BACKUP_SETUP
-            status.sessionScope == "new_device_pending_backup" || !status.backupVerified ->
-                AuthStage.NEW_DEVICE_BACKUP
+            !status.backupVerified -> AuthStage.NEW_DEVICE_BACKUP
             status.accessEligible -> AuthStage.AUTHENTICATED_MEETUPS
             else -> AuthStage.WELCOME
         }
