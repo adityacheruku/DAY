@@ -36,6 +36,7 @@ class AuthenticatedActor:
     session_scope: str = "full"
     backup_established: bool = True
     backup_verified: bool = True
+    account_backed: bool = False
 
 
 class AccessBoundaryError(RuntimeError):
@@ -123,6 +124,7 @@ class SessionAccessBoundary:
             session_scope=view.session_scope,
             backup_established=view.backup_established,
             backup_verified=view.backup_verified,
+            account_backed=True,
         )
 
 

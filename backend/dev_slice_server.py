@@ -189,6 +189,9 @@ class _DevMemoryWriteTx:
         self._requests = dict(state.requests)
         self._wrote = False
 
+    def lock_active_account(self, account_id: str) -> bool:
+        return account_id in self._state.accounts
+
     def lock_plan(self, plan_id: str) -> StoredPlan | None:
         return self._plans.get(plan_id)
 
@@ -328,6 +331,9 @@ class _DevMemoryAuthTx:
     def find_account_by_id(self, account_id: str) -> AccountRecord | None:
         return self._st.accounts.get(account_id)
 
+    def find_account_by_id_for_update(self, account_id: str) -> AccountRecord | None:
+        return self._st.accounts.get(account_id)
+
     def insert_account(self, *, account_id: str, display_name: str, declared_dob: date, declaration_accepted_at: datetime) -> AccountRecord:
         rec = AccountRecord(account_id, None, None, display_name, declared_dob, declaration_accepted_at, False, declaration_accepted_at, declaration_accepted_at)
         self._st.accounts[account_id] = rec
@@ -342,15 +348,26 @@ class _DevMemoryAuthTx:
         self._st.accounts[account_id] = updated
         return updated
 
+    def set_account_verified_phone_if_unverified(
+        self, *, account_id: str, phone_hash: str, verified_at: datetime
+    ) -> AccountRecord | None:
+        acc = self._st.accounts.get(account_id)
+        if acc is None or acc.phone_hash is not None or acc.phone_verified_at is not None:
+            return None
+        return self.set_account_verified_phone(
+            account_id=account_id, phone_hash=phone_hash, verified_at=verified_at
+        )
+
     def mark_onboarding_complete(self, account_id: str, updated_at: datetime) -> AccountRecord:
         acc = self._st.accounts[account_id]
         updated = replace(acc, onboarding_complete=True, updated_at=updated_at)
         self._st.accounts[account_id] = updated
         return updated
 
-    def delete_account_and_resolve_meetups(self, account_id: str, deleted_at: datetime) -> bool:
+    def delete_account_and_resolve_meetups(self, account_id: str) -> bool:
         if account_id not in self._st.accounts:
             return False
+        deleted_at = self.read_clock()
         for pid, plan in list(self._st.plans.items()):
             if plan.organizer_id == account_id and not plan.cancelled and plan.starts_at > deleted_at:
                 self._st.plans[pid] = replace(
@@ -420,6 +437,11 @@ class _DevMemoryAuthTx:
             if ch.phone_hash == phone_hash and ch.purpose == purpose and ch.used_at is None and ch.invalidated_at is None:
                 self._st.otp_challenges[cid] = replace(ch, invalidated_at=invalidated_at)
 
+    def invalidate_otp_challenge_by_id(self, challenge_id: str, invalidated_at: datetime) -> None:
+        ch = self._st.otp_challenges.get(challenge_id)
+        if ch is not None and ch.used_at is None and ch.invalidated_at is None:
+            self._st.otp_challenges[challenge_id] = replace(ch, invalidated_at=invalidated_at)
+
     def insert_otp_challenge(self, *, challenge_id: str, account_id: str | None, phone_hash: str, purpose: str, otp_hash: str, expires_at: datetime, nonce: str) -> OtpChallengeRecord:
         rec = OtpChallengeRecord(challenge_id, account_id, phone_hash, purpose, otp_hash, expires_at, None, None, 0, nonce)
         self._st.otp_challenges[challenge_id] = rec
@@ -476,6 +498,11 @@ class _DevMemoryAuthTx:
         if rec is None or rec.account_id != account_id:
             return None
         return rec
+
+    def find_recovery_set_by_id_for_update(
+        self, *, account_id: str, set_id: str
+    ) -> RecoveryCodeSetRecord | None:
+        return self.find_recovery_set_by_id(account_id=account_id, set_id=set_id)
 
     def acknowledge_recovery_set(self, set_id: str) -> bool:
         rec = self._st.recovery_sets.get(set_id)
@@ -615,6 +642,7 @@ DEV_AUTH_POLICY = AuthPolicyConfig(
     otp_max_attempts=3,
     otp_max_dispatch_per_window=3,
     otp_max_attempt_per_window=10,
+    otp_rate_window_seconds=3600,
     session_ttl_days=90,
     nonce_ttl_seconds=300,
 )

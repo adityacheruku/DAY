@@ -85,6 +85,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '429':
           description: Too Many Requests
           content:
@@ -1223,11 +1229,15 @@ components:
         expires_in_seconds:
           type: integer
           title: Expires In Seconds
+        otp_length:
+          type: integer
+          title: Otp Length
       additionalProperties: false
       type: object
       required:
       - challenge_id
       - expires_in_seconds
+      - otp_length
       title: OtpDispatchResponse
     PhoneOtpRequest:
       properties:

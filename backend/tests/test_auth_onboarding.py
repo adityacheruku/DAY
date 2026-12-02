@@ -14,6 +14,7 @@ from day_backend.application.auth_ports import (
     AccountRecord,
     AuthDuplicateError,
     AuthNonceRecord,
+    AuthPersistenceError,
     BackupMethodRecord,
     DobCorrectionRequestRecord,
     FailClosedGoogleTokenVerifier,
@@ -23,6 +24,8 @@ from day_backend.application.auth_ports import (
     OtpChallengeRecord,
     RecoveryCodeSetRecord,
     SessionRecord,
+    SmsDispatchError,
+    SmsUnavailableError,
 )
 from day_backend.application.auth_services import (
     AuthOutcome,
@@ -46,6 +49,7 @@ TEST_AUTH_POLICY = AuthPolicyConfig(
     otp_max_attempts=3,
     otp_max_dispatch_per_window=3,
     otp_max_attempt_per_window=10,
+    otp_rate_window_seconds=3600,
     session_ttl_days=90,
     nonce_ttl_seconds=300,
 )
@@ -118,6 +122,9 @@ class _AuthTx:
     def find_account_by_id(self, account_id: str) -> AccountRecord | None:
         return self._st.accounts.get(account_id)
 
+    def find_account_by_id_for_update(self, account_id: str) -> AccountRecord | None:
+        return self._st.accounts.get(account_id)
+
     def insert_account(self, *, account_id: str, display_name: str, declared_dob: date, declaration_accepted_at: datetime) -> AccountRecord:
         rec = AccountRecord(account_id, None, None, display_name, declared_dob, declaration_accepted_at, False, declaration_accepted_at, declaration_accepted_at)
         self._st.accounts[account_id] = rec
@@ -131,14 +138,25 @@ class _AuthTx:
         self._st.accounts[account_id] = updated
         return updated
 
+    def set_account_verified_phone_if_unverified(
+        self, *, account_id: str, phone_hash: str, verified_at: datetime
+    ) -> AccountRecord | None:
+        acc = self._st.accounts.get(account_id)
+        if acc is None or acc.phone_hash is not None or acc.phone_verified_at is not None:
+            return None
+        return self.set_account_verified_phone(
+            account_id=account_id, phone_hash=phone_hash, verified_at=verified_at
+        )
+
     def mark_onboarding_complete(self, account_id: str, updated_at: datetime) -> AccountRecord:
         updated = replace(self._st.accounts[account_id], onboarding_complete=True, updated_at=updated_at)
         self._st.accounts[account_id] = updated
         return updated
 
-    def delete_account_and_resolve_meetups(self, account_id: str, deleted_at: datetime) -> bool:
+    def delete_account_and_resolve_meetups(self, account_id: str) -> bool:
         if account_id not in self._st.accounts:
             return False
+        deleted_at = self.read_clock()
         for pid, plan in list(self._st.plans.items()):
             if plan.organizer_id == account_id and not plan.cancelled and plan.starts_at > deleted_at:
                 self._st.plans[pid] = replace(
@@ -208,6 +226,11 @@ class _AuthTx:
             if ch.phone_hash == phone_hash and ch.purpose == purpose and ch.used_at is None and ch.invalidated_at is None:
                 self._st.otps[cid] = replace(ch, invalidated_at=invalidated_at)
 
+    def invalidate_otp_challenge_by_id(self, challenge_id: str, invalidated_at: datetime) -> None:
+        ch = self._st.otps.get(challenge_id)
+        if ch is not None and ch.used_at is None and ch.invalidated_at is None:
+            self._st.otps[challenge_id] = replace(ch, invalidated_at=invalidated_at)
+
     def insert_otp_challenge(self, *, challenge_id: str, account_id: str | None, phone_hash: str, purpose: str, otp_hash: str, expires_at: datetime, nonce: str) -> OtpChallengeRecord:
         rec = OtpChallengeRecord(challenge_id, account_id, phone_hash, purpose, otp_hash, expires_at, None, None, 0, nonce)
         self._st.otps[challenge_id] = rec
@@ -264,6 +287,11 @@ class _AuthTx:
         if rec is None or rec.account_id != account_id:
             return None
         return rec
+
+    def find_recovery_set_by_id_for_update(
+        self, *, account_id: str, set_id: str
+    ) -> RecoveryCodeSetRecord | None:
+        return self.find_recovery_set_by_id(account_id=account_id, set_id=set_id)
 
     def acknowledge_recovery_set(self, set_id: str) -> bool:
         rec = self._st.recovery_sets.get(set_id)
@@ -368,6 +396,9 @@ class _AuthUoW:
 class _MeetupTx:
     def __init__(self, st: _MemStore) -> None:
         self._st = st
+
+    def lock_active_account(self, account_id: str) -> bool:
+        return account_id in self._st.accounts
 
     def lock_plan(self, plan_id: str) -> StoredPlan | None:
         return self._st.plans.get(plan_id)
@@ -1020,3 +1051,147 @@ def test_account_deletion_resolves_active_meetups_and_requests() -> None:
         assert st.plans["host-upcoming"].cancelled is True
         assert st.plans["host-upcoming"].version == 2
         assert st.plans["host-past"].cancelled is False
+
+
+def test_otp_dispatch_runs_after_commit_and_configurable_length_window() -> None:
+    """PR22-C1 + PR22-R6: SMS dispatches outside DB transaction; otp_length & window configurable."""
+    st = _MemStore()
+    tx_state = {"active": False, "fail_commit": False}
+
+    class _CommitTrackingAuthUoW:
+        @contextmanager
+        def write_transaction(self):
+            tx_state["active"] = True
+            try:
+                yield _AuthTx(st)
+                if tx_state["fail_commit"]:
+                    raise AuthPersistenceError("Simulated commit failure")
+            finally:
+                tx_state["active"] = False
+
+    class _InspectingSmsProvider:
+        def __init__(self) -> None:
+            self.sent: list[tuple[str, str, bool]] = []
+            self.mode = "ok"
+
+        def send_otp(self, *, phone_e164: str, otp_code: str) -> None:
+            # PR22-C1: MUST NOT be inside an open DB transaction!
+            assert tx_state["active"] is False
+            if self.mode == "unavailable":
+                raise SmsUnavailableError("unconfigured")
+            if self.mode == "dispatch_err":
+                raise SmsDispatchError("carrier timeout")
+            self.sent.append((phone_e164, otp_code, tx_state["active"]))
+
+    policy_8 = AuthPolicyConfig(
+        otp_length=8,
+        otp_ttl_seconds=300,
+        otp_max_attempts=3,
+        otp_max_dispatch_per_window=2,
+        otp_max_attempt_per_window=5,
+        otp_rate_window_seconds=300,
+        session_ttl_days=30,
+        nonce_ttl_seconds=120,
+    )
+    sms = _InspectingSmsProvider()
+    auth_svc = AuthService(
+        _CommitTrackingAuthUoW(),
+        secret_pepper=TEST_PEPPER,
+        policy=policy_8,
+        sms_provider=sms,
+        google_verifier=_TestGoogleVerifier(),
+    )
+    app = create_slice_app(
+        service=MeetupParticipationService(_MeetupUoW(st)),
+        auth_service=auth_svc,
+        include_auth_routes=True,
+    )
+    with TestClient(app) as client:
+        s1 = client.post(
+            "/auth/v1/onboarding/start",
+            json={"display_name": "Meera", "declared_dob": "1996-03-03", "adult_declaration_accepted": True},
+        )
+        assert s1.status_code == 201
+        h = {"Authorization": f"Bearer {s1.json()['session_token']}"}
+        phone = "+919860000001"
+
+        # 1. Commit failure NEVER calls sms.send_otp (no phantom SMS for rolled-back challenge)
+        tx_state["fail_commit"] = True
+        r_fail = client.post("/auth/v1/onboarding/phone/request-otp", json={"phone_e164": phone}, headers=h)
+        assert r_fail.status_code == 503
+        assert len(sms.sent) == 0
+        tx_state["fail_commit"] = False
+
+        # 2. Pre-send unavailable provider cleans up committed challenge cleanly
+        sms.mode = "unavailable"
+        r_unavail = client.post("/auth/v1/onboarding/phone/request-otp", json={"phone_e164": phone}, headers=h)
+        assert r_unavail.status_code == 503
+        ch_id = r_unavail.json().get("challenge_id")
+        assert ch_id is None
+        assert all(c.invalidated_at is not None for c in st.otps.values())
+        sms.mode = "ok"
+
+        # 3. Configured 300s rate window resets cleanly + returns otp_length=8 in payload
+        st.now = st.now + timedelta(seconds=301)
+        r_ok = client.post("/auth/v1/onboarding/phone/request-otp", json={"phone_e164": phone}, headers=h)
+        assert r_ok.status_code == 200
+        assert r_ok.json()["otp_length"] == 8
+        assert len(sms.sent) == 1
+        otp = sms.sent[-1][1]
+        assert len(otp) == 8
+
+        # Verification succeeds with 8-digit code
+        r_v = client.post(
+            "/auth/v1/onboarding/phone/verify-otp",
+            json={"phone_e164": phone, "otp_code": otp},
+            headers=h,
+        )
+        assert r_v.status_code == 200
+
+        # 4. Ambiguous SmsDispatchError on signin leaves committed challenge usable if delivered
+        sms.mode = "dispatch_err"
+        r_ambig = client.post("/auth/v1/signin/request-otp", json={"phone_e164": phone})
+        assert r_ambig.status_code == 503
+        assert any(c.purpose == "new_device" and c.invalidated_at is None for c in st.otps.values())
+
+
+def test_conditional_phone_update_and_acknowledge_conflict_rejection() -> None:
+    """PR22-R1 + PR22-R5: failed conditional phone/recovery-set writes reject cleanly."""
+    st = _MemStore()
+    sms = _TestSmsProvider()
+    svc = AuthService(
+        _AuthUoW(st),
+        secret_pepper=TEST_PEPPER,
+        policy=TEST_AUTH_POLICY,
+        sms_provider=sms,
+        google_verifier=_TestGoogleVerifier(),
+    )
+    start = svc.start_onboarding(
+        display_name="Kabir", declared_dob=date(1996, 1, 1), adult_declaration_accepted=True
+    )
+    assert start.account_id
+    phone_a = "+919860000010"
+    phone_b = "+919860000011"
+    svc.request_onboarding_phone_otp(
+        account_id=start.account_id, session_scope="onboarding", phone_e164=phone_a
+    )
+    svc.request_onboarding_phone_otp(
+        account_id=start.account_id, session_scope="onboarding", phone_e164=phone_b
+    )
+    res_a = svc.verify_onboarding_phone_otp(
+        account_id=start.account_id,
+        session_scope="onboarding",
+        phone_e164=phone_a,
+        otp_code=sms.last(phone_a),
+    )
+    assert res_a.outcome is AuthOutcome.APPLIED
+
+    # Second concurrent/later phone verification MUST fail with PHONE_ALREADY_VERIFIED
+    res_b = svc.verify_onboarding_phone_otp(
+        account_id=start.account_id,
+        session_scope="onboarding",
+        phone_e164=phone_b,
+        otp_code=sms.last(phone_b),
+    )
+    assert res_b.outcome is AuthOutcome.REJECTED
+    assert res_b.reason is AuthReason.PHONE_ALREADY_VERIFIED

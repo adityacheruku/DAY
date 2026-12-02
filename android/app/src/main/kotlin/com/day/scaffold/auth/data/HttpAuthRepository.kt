@@ -12,6 +12,7 @@ import com.day.scaffold.auth.domain.PhoneReplaceOutcome
 import com.day.scaffold.auth.domain.RecoveryCodesOutcome
 import com.day.scaffold.auth.domain.RecoveryStartOutcome
 import com.day.scaffold.auth.domain.SessionInfo
+import com.day.scaffold.auth.domain.SessionReadResult
 import com.day.scaffold.auth.domain.SessionStore
 import com.day.scaffold.auth.domain.SigninVerifyOutcome
 import com.day.scaffold.auth.domain.StoredAuthSession
@@ -65,20 +66,19 @@ class HttpAuthRepository(
             )
         }
         if (res is AuthResult.Success) {
-            val base = sessionStore.currentSession()?.baseUrl.orEmpty()
-            if (!sessionStore.saveSession(
-                    StoredAuthSession(
-                        baseUrl = base,
-                        sessionToken = res.value.sessionToken,
-                        accountId = res.value.accountId,
-                        sessionId = res.value.sessionId,
-                    )
-                )
-            ) {
+            val base = (sessionStore.readSession() as? SessionReadResult.Loaded)?.session?.baseUrl.orEmpty()
+            val pending = StoredAuthSession(
+                baseUrl = base,
+                sessionToken = res.value.sessionToken,
+                accountId = res.value.accountId,
+                sessionId = res.value.sessionId,
+            )
+            if (!sessionStore.saveSession(pending)) {
                 return AuthResult.Failure(
                     AuthFailure.LocalStorageFailure(
-                        "Signed in on server, but encrypted storage failed to save your session. Please retry.",
+                        "Onboarding started on server, but encrypted storage failed to save your session. Tap Retry saving session.",
                         serverCommitted = true,
+                        pendingSession = pending,
                     )
                 )
             }
@@ -96,6 +96,7 @@ class HttpAuthRepository(
             OtpDispatchOutcome(
                 challengeId = requireString(body, "challenge_id"),
                 expiresInSeconds = requireInt(body, "expires_in_seconds"),
+                otpLength = requireOtpLength(body),
             )
         }
 
@@ -162,6 +163,7 @@ class HttpAuthRepository(
             OtpDispatchOutcome(
                 challengeId = requireString(body, "challenge_id"),
                 expiresInSeconds = requireInt(body, "expires_in_seconds"),
+                otpLength = requireOtpLength(body),
             )
         }
 
@@ -185,20 +187,19 @@ class HttpAuthRepository(
             )
         }
         if (res is AuthResult.Success) {
-            val base = sessionStore.currentSession()?.baseUrl.orEmpty()
-            if (!sessionStore.saveSession(
-                    StoredAuthSession(
-                        baseUrl = base,
-                        sessionToken = res.value.sessionToken,
-                        accountId = res.value.accountId,
-                        sessionId = res.value.sessionId,
-                    )
-                )
-            ) {
+            val base = (sessionStore.readSession() as? SessionReadResult.Loaded)?.session?.baseUrl.orEmpty()
+            val pending = StoredAuthSession(
+                baseUrl = base,
+                sessionToken = res.value.sessionToken,
+                accountId = res.value.accountId,
+                sessionId = res.value.sessionId,
+            )
+            if (!sessionStore.saveSession(pending)) {
                 return AuthResult.Failure(
                     AuthFailure.LocalStorageFailure(
-                        "Signed in on server, but encrypted storage failed to save your session. Please retry.",
+                        "Signed in on server, but encrypted storage failed to save your session. Tap Retry saving session.",
                         serverCommitted = true,
+                        pendingSession = pending,
                     )
                 )
             }
@@ -246,20 +247,19 @@ class HttpAuthRepository(
             )
         }
         if (res is AuthResult.Success) {
-            val base = sessionStore.currentSession()?.baseUrl.orEmpty()
-            if (!sessionStore.saveSession(
-                    StoredAuthSession(
-                        baseUrl = base,
-                        sessionToken = res.value.sessionToken,
-                        accountId = null,
-                        sessionId = res.value.sessionId,
-                    )
-                )
-            ) {
+            val base = (sessionStore.readSession() as? SessionReadResult.Loaded)?.session?.baseUrl.orEmpty()
+            val pending = StoredAuthSession(
+                baseUrl = base,
+                sessionToken = res.value.sessionToken,
+                accountId = null,
+                sessionId = res.value.sessionId,
+            )
+            if (!sessionStore.saveSession(pending)) {
                 return AuthResult.Failure(
                     AuthFailure.LocalStorageFailure(
-                        "Recovery session created on server, but failed to persist locally. Please retry.",
+                        "Recovery session created on server, but failed to persist locally. Tap Retry saving session without re-entering your recovery code.",
                         serverCommitted = true,
+                        pendingSession = pending,
                     )
                 )
             }
@@ -277,6 +277,7 @@ class HttpAuthRepository(
             OtpDispatchOutcome(
                 challengeId = requireString(body, "challenge_id"),
                 expiresInSeconds = requireInt(body, "expires_in_seconds"),
+                otpLength = requireOtpLength(body),
             )
         }
 
@@ -284,6 +285,7 @@ class HttpAuthRepository(
         newPhoneE164: String,
         otpCode: String,
     ): AuthResult<PhoneReplaceOutcome> {
+        val preRead = sessionStore.readSession() as? SessionReadResult.Loaded
         val res = execute(
             "POST",
             "/auth/v1/recovery/phone-replace",
@@ -296,20 +298,19 @@ class HttpAuthRepository(
             )
         }
         if (res is AuthResult.Success) {
-            val current = sessionStore.currentSession()
-            if (!sessionStore.saveSession(
-                    StoredAuthSession(
-                        baseUrl = current?.baseUrl.orEmpty(),
-                        sessionToken = res.value.sessionToken,
-                        accountId = current?.accountId,
-                        sessionId = res.value.sessionId,
-                    )
-                )
-            ) {
+            val current = (sessionStore.readSession() as? SessionReadResult.Loaded)?.session ?: preRead?.session
+            val pending = StoredAuthSession(
+                baseUrl = current?.baseUrl.orEmpty(),
+                sessionToken = res.value.sessionToken,
+                accountId = current?.accountId,
+                sessionId = res.value.sessionId,
+            )
+            if (!sessionStore.saveSession(pending)) {
                 return AuthResult.Failure(
                     AuthFailure.LocalStorageFailure(
-                        "Phone number updated on server, but failed to save your new session locally. Sign in again.",
+                        "Phone number updated on server, but encrypted storage failed to save your new session. Tap Retry saving session.",
                         serverCommitted = true,
+                        pendingSession = pending,
                     )
                 )
             }
@@ -399,7 +400,12 @@ class HttpAuthRepository(
         payload: Map<String, Any?>?,
         mapper: (Map<String, Any?>) -> T,
     ): AuthResult<T> = withContext(Dispatchers.IO) {
-        val stored = sessionStore.currentSession()
+        val stored = when (val read = sessionStore.readSession()) {
+            is SessionReadResult.Failed -> return@withContext AuthResult.Failure(
+                AuthFailure.LocalStorageFailure(read.message, serverCommitted = false)
+            )
+            is SessionReadResult.Loaded -> read.session
+        }
         if (stored == null || stored.baseUrl.isBlank()) {
             return@withContext AuthResult.Failure(
                 AuthFailure.Unconfigured("Authentication server URL is not configured for this build.")
@@ -484,6 +490,12 @@ class HttpAuthRepository(
 
     private fun requireBool(map: Map<String, Any?>, key: String): Boolean =
         map[key] as? Boolean ?: throw MalformedAuthPayload("missing bool '$key'")
+
+    private fun requireOtpLength(map: Map<String, Any?>): Int {
+        val length = requireInt(map, "otp_length")
+        if (length !in 4..10) throw MalformedAuthPayload("invalid 'otp_length'")
+        return length
+    }
 
     private fun requireInt(map: Map<String, Any?>, key: String): Int {
         val n = when (val v = map[key]) {

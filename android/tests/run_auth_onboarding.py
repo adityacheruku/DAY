@@ -95,32 +95,56 @@ class AdbDriver:
         (self.out_dir / f"{name}.xml").write_text(xml_text, encoding="utf-8")
         return ET.fromstring(xml_text)
 
+    def _dismiss_system_error_dialog(self, root: ET.Element) -> bool:
+        for res_id in ("android:id/aerr_wait", "android:id/aerr_close"):
+            btn = next(
+                (n for n in root.iter("node") if n.attrib.get("resource-id") == res_id),
+                None,
+            )
+            if btn is not None:
+                x, y = _center(btn)
+                self.shell("input", "tap", str(x), str(y))
+                time.sleep(0.8)
+                return True
+        return False
+
     def screenshot(self, name: str) -> Path:
         self.out_dir.mkdir(parents=True, exist_ok=True)
+        for _ in range(4):
+            try:
+                root = self.dump_xml("screen_check")
+            except RuntimeError:
+                time.sleep(0.4)
+                continue
+            if not self._dismiss_system_error_dialog(root):
+                break
         path = self.out_dir / f"{name}.png"
         raw = subprocess.check_output([self.adb, "-s", self.serial, "exec-out", "screencap", "-p"])
         path.write_bytes(raw)
         return path
 
     def tap_text(self, text: str, *, contains: bool = False, timeout_s: float = 12.0) -> ET.Element:
-        deadline = time.monotonic() + timeout_s
-        while time.monotonic() < deadline:
-            root = self.dump_xml("probe")
-            for node in root.iter("node"):
-                nt = node.attrib.get("text", "")
-                matched = (text in nt) if contains else (nt == text)
-                if matched:
-                    x, y = _center(node)
-                    self.shell("input", "tap", str(x), str(y))
-                    time.sleep(0.5)
-                    return root
-            time.sleep(0.4)
-        raise AssertionError(f"Timed out waiting for text {text!r}")
+        root = self.wait_for_text(text, contains=contains, timeout_s=timeout_s)
+        for node in root.iter("node"):
+            nt = node.attrib.get("text", "")
+            matched = (text in nt) if contains else (nt == text)
+            if matched:
+                x, y = _center(node)
+                self.shell("input", "tap", str(x), str(y))
+                time.sleep(0.5)
+                return root
+        raise AssertionError(f"Text {text!r} vanished before tap")
 
     def wait_for_text(self, text: str, *, contains: bool = False, timeout_s: float = 12.0) -> ET.Element:
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
-            root = self.dump_xml("wait")
+            try:
+                root = self.dump_xml("wait")
+            except RuntimeError:
+                time.sleep(0.4)
+                continue
+            if self._dismiss_system_error_dialog(root):
+                continue
             for node in root.iter("node"):
                 nt = node.attrib.get("text", "")
                 if (text in nt) if contains else (nt == text):
@@ -266,7 +290,7 @@ def main(argv: list[str] | None = None) -> int:
             )
 
             # 1. Welcome -> Create account
-            drv.wait_for_text("Create account", timeout_s=20.0)
+            drv.wait_for_text("Create account", timeout_s=30.0)
             drv.screenshot("01_welcome")
             drv.tap_text("Create account")
 

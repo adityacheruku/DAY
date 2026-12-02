@@ -200,6 +200,13 @@ class PgAuthTransaction:
         ).fetchone()
         return _row_to_account(row) if row else None
 
+    def find_account_by_id_for_update(self, account_id: str) -> AccountRecord | None:
+        row = self._conn.execute(
+            f"SELECT {_ACCOUNT_COLS} FROM accounts WHERE account_id = %s::uuid FOR UPDATE",
+            (account_id,),
+        ).fetchone()
+        return _row_to_account(row) if row else None
+
     def insert_account(
         self,
         *,
@@ -238,6 +245,17 @@ class PgAuthTransaction:
             raise AuthNotFoundError("Account not found")
         return _row_to_account(row)
 
+    def set_account_verified_phone_if_unverified(
+        self, *, account_id: str, phone_hash: str, verified_at: datetime
+    ) -> AccountRecord | None:
+        row = self._conn.execute(
+            "UPDATE accounts SET phone_hash = %s, phone_verified_at = %s, updated_at = %s "
+            "WHERE account_id = %s::uuid AND phone_hash IS NULL AND phone_verified_at IS NULL "
+            f"RETURNING {_ACCOUNT_COLS}",
+            (phone_hash, verified_at, verified_at, account_id),
+        ).fetchone()
+        return _row_to_account(row) if row is not None else None
+
     def mark_onboarding_complete(self, account_id: str, updated_at: datetime) -> AccountRecord:
         row = self._conn.execute(
             "UPDATE accounts SET onboarding_complete = true, updated_at = %s "
@@ -248,7 +266,8 @@ class PgAuthTransaction:
             raise AuthNotFoundError("Account not found")
         return _row_to_account(row)
 
-    def delete_account_and_resolve_meetups(self, account_id: str, deleted_at: datetime) -> bool:
+    def delete_account_and_resolve_meetups(self, account_id: str) -> bool:
+        # Global lock order: accounts -> plans (id ASC) -> join_requests.
         acc_row = self._conn.execute(
             "SELECT account_id FROM accounts WHERE account_id = %s::uuid FOR UPDATE",
             (account_id,),
@@ -256,25 +275,29 @@ class PgAuthTransaction:
         if acc_row is None:
             return False
 
-        # PR22-R4: resolve active meetup obligations atomically in plan-before-request lock order.
+        # PR22-R4: resolve active meetup obligations atomically in plan-before-request lock order,
+        # reading DB clock *after* acquiring plan locks so meetups starting mid-wait stay untouched.
         has_plans = self._conn.execute(
             "SELECT to_regclass('public.plans'), to_regclass('public.join_requests')"
         ).fetchone()
         if has_plans and has_plans[0] is not None and has_plans[1] is not None:
-            # Lock all affected active upcoming plans in deterministic ID order first.
+            # Lock all candidate active plans matching organizer or open join requests in ID order.
             locked_plans = self._conn.execute(
                 "SELECT id FROM plans "
-                "WHERE status = 'active' AND starts_at > %s AND ("
+                "WHERE status = 'active' AND ("
                 "  organizer_id = %s OR id IN ("
                 "    SELECT plan_id FROM join_requests "
                 "    WHERE requester_id = %s AND status IN ('pending', 'approved')"
                 "  )"
                 ") "
                 "ORDER BY id FOR UPDATE",
-                (deleted_at, account_id, account_id),
+                (account_id, account_id),
             ).fetchall()
 
             if locked_plans:
+                # Re-evaluate clock AFTER locks are acquired!
+                deleted_at = self.read_clock()
+
                 # 1. Cancel active upcoming plans hosted by the deleted organizer.
                 self._conn.execute(
                     "UPDATE plans SET status = 'cancelled', "
@@ -385,6 +408,15 @@ class PgAuthTransaction:
             (invalidated_at, phone_hash, purpose),
         )
 
+    def invalidate_otp_challenge_by_id(
+        self, challenge_id: str, invalidated_at: datetime
+    ) -> None:
+        self._conn.execute(
+            "UPDATE otp_challenges SET invalidated_at = %s "
+            "WHERE challenge_id = %s::uuid AND used_at IS NULL AND invalidated_at IS NULL",
+            (invalidated_at, challenge_id),
+        )
+
     def insert_otp_challenge(
         self,
         *,
@@ -479,6 +511,17 @@ class PgAuthTransaction:
         row = self._conn.execute(
             "SELECT set_id, account_id, acknowledged, superseded_at "
             "FROM recovery_code_sets WHERE account_id = %s::uuid AND set_id = %s::uuid",
+            (account_id, set_id),
+        ).fetchone()
+        return _row_to_recovery_set(row) if row else None
+
+    def find_recovery_set_by_id_for_update(
+        self, *, account_id: str, set_id: str
+    ) -> RecoveryCodeSetRecord | None:
+        row = self._conn.execute(
+            "SELECT set_id, account_id, acknowledged, superseded_at "
+            "FROM recovery_code_sets WHERE account_id = %s::uuid AND set_id = %s::uuid "
+            "FOR UPDATE",
             (account_id, set_id),
         ).fetchone()
         return _row_to_recovery_set(row) if row else None

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta, timezone
+import threading
+import time
+import uuid
 
 from fastapi.testclient import TestClient
 import pytest
@@ -10,8 +14,9 @@ import pytest
 from day_backend.adapters.postgres.auth_repository import PgAuthUnitOfWork
 from day_backend.adapters.postgres.migrations import apply_migrations
 from day_backend.adapters.postgres.repository import PostgresMeetupUnitOfWork, provision_fixture_plan
-from day_backend.application.auth_ports import GoogleIdentity, GoogleVerificationError
-from day_backend.application.auth_services import AuthPolicyConfig, AuthService
+from day_backend.application.auth_ports import AuthStateConflictError, GoogleIdentity, GoogleVerificationError
+from day_backend.application.auth_services import AuthOutcome, AuthPolicyConfig, AuthReason, AuthService
+from day_backend.application.models import MutationOutcome
 from day_backend.application.services import MeetupParticipationService
 from day_backend.transport.app import create_slice_app
 
@@ -22,6 +27,7 @@ PG_TEST_POLICY = AuthPolicyConfig(
     otp_max_attempts=3,
     otp_max_dispatch_per_window=3,
     otp_max_attempt_per_window=10,
+    otp_rate_window_seconds=3600,
     session_ttl_days=90,
     nonce_ttl_seconds=300,
 )
@@ -260,3 +266,198 @@ def test_postgres_r1_r4_r5_regressions(pg_connection, postgres_server) -> None:
             request_id=r2.json()["request"]["request_id"],
         )
         assert res_approve.outcome.value == "applied"
+
+
+def test_postgres_concurrent_r1_r4_r5_races(pg_connection, postgres_server) -> None:
+    """Real multi-threaded PostgreSQL 17 race & rollback verification for PR22-R1, R4, R5."""
+    apply_migrations(pg_connection)
+    sms = _PgTestSms()
+    pepper = b"pg-race-test-pepper-32-bytes!!!!"
+    uow = PgAuthUnitOfWork(postgres_server.connect)
+    auth_svc = AuthService(
+        uow,
+        secret_pepper=pepper,
+        policy=PG_TEST_POLICY,
+        sms_provider=sms,
+        google_verifier=_PgTestGoogle(),
+    )
+    meetup_svc = MeetupParticipationService(PostgresMeetupUnitOfWork(postgres_server.connect))
+
+    # 1. PR22-R1: Two concurrent phone verifications for different phones serialize cleanly; at most 1 succeeds.
+    acc_r1 = auth_svc.start_onboarding(
+        display_name="RaceOne", declared_dob=pg_connection.execute("SELECT CURRENT_DATE - INTERVAL '25 years'").fetchone()[0].date(), adult_declaration_accepted=True
+    )
+    assert acc_r1.outcome is AuthOutcome.APPLIED and acc_r1.account_id is not None
+    p1, p2 = "+919877700001", "+919877700002"
+    assert auth_svc.request_onboarding_phone_otp(account_id=acc_r1.account_id, session_scope="onboarding", phone_e164=p1).outcome is AuthOutcome.APPLIED
+    assert auth_svc.request_onboarding_phone_otp(account_id=acc_r1.account_id, session_scope="onboarding", phone_e164=p2).outcome is AuthOutcome.APPLIED
+    otp1, otp2 = sms.last(p1), sms.last(p2)
+
+    barrier_r1 = threading.Barrier(2)
+
+    def _verify(ph: str, code: str):
+        barrier_r1.wait(timeout=5)
+        return auth_svc.verify_onboarding_phone_otp(
+            account_id=acc_r1.account_id, session_scope="onboarding", phone_e164=ph, otp_code=code
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(_verify, p1, otp1)
+        f2 = pool.submit(_verify, p2, otp2)
+        r_a, r_b = f1.result(timeout=10), f2.result(timeout=10)
+
+    outcomes_r1 = [r_a.outcome, r_b.outcome]
+    assert outcomes_r1.count(AuthOutcome.APPLIED) == 1
+    assert outcomes_r1.count(AuthOutcome.REJECTED) == 1
+    rejected_r1 = r_a if r_a.outcome is AuthOutcome.REJECTED else r_b
+    assert rejected_r1.reason is AuthReason.PHONE_ALREADY_VERIFIED
+
+    # 2. PR22-R5: Concurrent generate + acknowledge never leaves account with zero active sets,
+    #    and failed acknowledge_recovery_set rolls back supersession in Postgres!
+    gen_init = auth_svc.generate_recovery_codes(account_id=acc_r1.account_id, session_scope="onboarding")
+    assert gen_init.set_id and acc_r1.session_id
+    ack_init = auth_svc.acknowledge_recovery_codes(
+        account_id=acc_r1.account_id, session_id=acc_r1.session_id, session_scope="onboarding", set_id=gen_init.set_id
+    )
+    assert ack_init.outcome is AuthOutcome.APPLIED
+
+    # Generate pending set2, then race generate(set3) vs acknowledge(set2)
+    gen_pend = auth_svc.generate_recovery_codes(account_id=acc_r1.account_id, session_scope="full")
+    assert gen_pend.set_id
+    barrier_r5 = threading.Barrier(2)
+
+    def _race_ack():
+        barrier_r5.wait(timeout=5)
+        return auth_svc.acknowledge_recovery_codes(
+            account_id=acc_r1.account_id, session_id=acc_r1.session_id, session_scope="full", set_id=gen_pend.set_id
+        )
+
+    def _race_gen():
+        barrier_r5.wait(timeout=5)
+        return auth_svc.generate_recovery_codes(account_id=acc_r1.account_id, session_scope="full")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_ack = pool.submit(_race_ack)
+        f_gen = pool.submit(_race_gen)
+        ack_res, gen_res = f_ack.result(timeout=10), f_gen.result(timeout=10)
+    assert gen_res.outcome is AuthOutcome.APPLIED
+    with postgres_server.connect() as chk:
+        active_sets = chk.execute(
+            "SELECT set_id FROM recovery_code_sets WHERE account_id = %s::uuid AND acknowledged = true AND superseded_at IS NULL",
+            (acc_r1.account_id,),
+        ).fetchall()
+    # Exactly ONE active acknowledged recovery set MUST exist cleanly after the race!
+    assert len(active_sets) == 1
+    if ack_res.outcome is AuthOutcome.REJECTED:
+        assert str(active_sets[0][0]) == gen_init.set_id
+    else:
+        assert str(active_sets[0][0]) == gen_pend.set_id
+
+    # Also verify SQL rollback directly if target set gets superseded before acknowledge_recovery_set runs
+    gen_extra = auth_svc.generate_recovery_codes(account_id=acc_r1.account_id, session_scope="full")
+    assert gen_extra.set_id
+    with postgres_server.connect() as conn_sup:
+        with conn_sup.transaction():
+            conn_sup.execute(
+                "UPDATE recovery_code_sets SET superseded_at = clock_timestamp() WHERE set_id = %s::uuid",
+                (gen_extra.set_id,),
+            )
+    ack_sup = auth_svc.acknowledge_recovery_codes(
+        account_id=acc_r1.account_id, session_id=acc_r1.session_id, session_scope="full", set_id=gen_extra.set_id
+    )
+    assert ack_sup.outcome is AuthOutcome.REJECTED
+    with postgres_server.connect() as chk2:
+        active_after_rollback = chk2.execute(
+            "SELECT COUNT(*) FROM recovery_code_sets WHERE account_id = %s::uuid AND acknowledged = true AND superseded_at IS NULL",
+            (acc_r1.account_id,),
+        ).fetchone()[0]
+    assert active_after_rollback == 1
+
+    # 3. PR22-R4: Concurrent create_interest + delete_account leaves ZERO orphaned requests!
+    now = pg_connection.execute("SELECT clock_timestamp()").fetchone()[0].astimezone(timezone.utc)
+    race_plan_id = f"pg-race-{uuid.uuid4()}"
+    provision_fixture_plan(
+        pg_connection,
+        plan_id=race_plan_id,
+        organizer_id="org-race-pg",
+        movie_id="movie-race",
+        theatre_id="theatre-race",
+        theatre_timezone="Asia/Kolkata",
+        starts_at=now + timedelta(days=5),
+        capacity=2,
+    )
+    barrier_r4 = threading.Barrier(2)
+
+    def _create_int():
+        barrier_r4.wait(timeout=5)
+        return meetup_svc.create_interest(
+            plan_id=race_plan_id, actor_id=acc_r1.account_id, require_active_account=True
+        )
+
+    def _delete_acc():
+        barrier_r4.wait(timeout=5)
+        return auth_svc.delete_account(account_id=acc_r1.account_id, session_scope="full")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fi = pool.submit(_create_int)
+        fd = pool.submit(_delete_acc)
+        res_int, res_del = fi.result(timeout=10), fd.result(timeout=10)
+
+    assert res_del.outcome is AuthOutcome.APPLIED
+    with postgres_server.connect() as chk3:
+        open_reqs = chk3.execute(
+            "SELECT COUNT(*) FROM join_requests WHERE requester_id = %s AND status IN ('pending', 'approved')",
+            (acc_r1.account_id,),
+        ).fetchone()[0]
+        acc_count = chk3.execute(
+            "SELECT COUNT(*) FROM accounts WHERE account_id = %s::uuid",
+            (acc_r1.account_id,),
+        ).fetchone()[0]
+    assert open_reqs == 0
+    assert acc_count == 0
+
+    # 4. PR22-R4 Part B: Plan starting WHILE delete_account waits on plan lock is NOT wrongly cancelled!
+    acc_host = auth_svc.start_onboarding(
+        display_name="HostClock",
+        declared_dob=pg_connection.execute("SELECT CURRENT_DATE - INTERVAL '25 years'").fetchone()[0].date(),
+        adult_declaration_accepted=True,
+    )
+    assert acc_host.account_id
+    soon_plan_id = f"pg-soon-{uuid.uuid4()}"
+    with postgres_server.connect() as seed_conn:
+        with seed_conn.transaction():
+            db_now = seed_conn.execute("SELECT clock_timestamp()").fetchone()[0].astimezone(timezone.utc)
+        provision_fixture_plan(
+            seed_conn,
+            plan_id=soon_plan_id,
+            organizer_id=acc_host.account_id,
+            movie_id="movie-soon",
+            theatre_id="theatre-soon",
+            theatre_timezone="Asia/Kolkata",
+            starts_at=db_now + timedelta(milliseconds=900),
+            capacity=3,
+        )
+
+    lock_acquired = threading.Event()
+    release_lock = threading.Event()
+
+    def _hold_plan_lock():
+        with postgres_server.connect() as lock_conn:
+            with lock_conn.transaction():
+                lock_conn.execute("SELECT id FROM plans WHERE id = %s FOR UPDATE", (soon_plan_id,)).fetchone()
+                lock_acquired.set()
+                release_lock.wait(timeout=5)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_holder = pool.submit(_hold_plan_lock)
+        assert lock_acquired.wait(timeout=5)
+        f_del_host = pool.submit(auth_svc.delete_account, account_id=acc_host.account_id, session_scope="full")
+        time.sleep(1.3)  # Wait past starts_at while delete_account is blocked waiting for plan lock!
+        release_lock.set()
+        f_holder.result(timeout=5)
+        del_host_res = f_del_host.result(timeout=10)
+
+    assert del_host_res.outcome is AuthOutcome.APPLIED
+    with postgres_server.connect() as chk4:
+        soon_status = chk4.execute("SELECT status FROM plans WHERE id = %s", (soon_plan_id,)).fetchone()[0]
+    assert soon_status == "active"

@@ -224,7 +224,7 @@ def create_auth_router(
     @router.post(
         "/onboarding/phone/request-otp",
         response_model=OtpDispatchResponse,
-        responses={400: {"model": ErrorEnvelope}, 401: {"model": ErrorEnvelope}, 403: {"model": ErrorEnvelope}, 429: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+        responses={400: {"model": ErrorEnvelope}, 401: {"model": ErrorEnvelope}, 403: {"model": ErrorEnvelope}, 409: {"model": ErrorEnvelope}, 429: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
     )
     def request_onboarding_phone_otp(
         payload: PhoneOtpRequest,
@@ -242,6 +242,7 @@ def create_auth_router(
         return OtpDispatchResponse(
             challenge_id=res.challenge_id,
             expires_in_seconds=res.expires_in_seconds,
+            otp_length=res.otp_length,
         )
 
     @router.post(
@@ -373,6 +374,7 @@ def create_auth_router(
         return OtpDispatchResponse(
             challenge_id=res.challenge_id,
             expires_in_seconds=res.expires_in_seconds,
+            otp_length=res.otp_length,
         )
 
     @router.post(
@@ -632,6 +634,7 @@ def create_auth_router(
         return OtpDispatchResponse(
             challenge_id=res.challenge_id,
             expires_in_seconds=res.expires_in_seconds,
+            otp_length=res.otp_length,
         )
 
     @router.post(

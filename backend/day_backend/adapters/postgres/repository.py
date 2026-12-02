@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import logging
 from typing import Any, Protocol
+import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from day_backend.application.models import (
@@ -167,6 +168,20 @@ class _PostgresMeetupTransaction(MeetupTransaction):
         self._conn = conn
         self._after_request_write = after_request_write
         self.wrote = False
+
+    def lock_active_account(self, account_id: str) -> bool:
+        try:
+            uuid.UUID(account_id)
+        except ValueError:
+            return False
+        has_accounts = self._conn.execute("SELECT to_regclass('public.accounts')").fetchone()
+        if not has_accounts or has_accounts[0] is None:
+            return False
+        row = self._conn.execute(
+            "SELECT account_id FROM accounts WHERE account_id = %s::uuid FOR SHARE",
+            (account_id,),
+        ).fetchone()
+        return row is not None
 
     def lock_plan(self, plan_id: str) -> StoredPlan | None:
         row = self._conn.execute(

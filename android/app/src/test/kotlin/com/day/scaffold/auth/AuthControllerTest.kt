@@ -1,5 +1,6 @@
 package com.day.scaffold.auth
 
+import com.day.scaffold.auth.data.EncryptedSessionStore
 import com.day.scaffold.auth.data.HttpAuthRepository
 import com.day.scaffold.auth.data.InMemorySessionStore
 import com.day.scaffold.auth.domain.AuthFailure
@@ -9,6 +10,7 @@ import com.day.scaffold.auth.domain.BackupMethod
 import com.day.scaffold.auth.domain.DobValidation
 import com.day.scaffold.auth.domain.GoogleSignInProvider
 import com.day.scaffold.auth.domain.GoogleSignInResult
+import com.day.scaffold.auth.domain.SessionReadResult
 import com.day.scaffold.auth.domain.SessionStore
 import com.day.scaffold.auth.domain.StoredAuthSession
 import com.day.scaffold.auth.ui.AuthController
@@ -159,7 +161,7 @@ class AuthControllerTest {
                     method == "POST" && path == "/auth/v1/onboarding/start" ->
                         201 to """{"account_id":"acc-1","session_token":"sid.sec","session_id":"sid","calculated_age":27,"next_step":"phone_verification"}"""
                     method == "POST" && path == "/auth/v1/onboarding/phone/request-otp" ->
-                        200 to """{"challenge_id":"ch-1","expires_in_seconds":600}"""
+                        200 to """{"challenge_id":"ch-1","expires_in_seconds":600,"otp_length":6}"""
                     method == "POST" && path == "/auth/v1/onboarding/phone/verify-otp" ->
                         200 to """{"phone_verified":true,"next_step":"backup_setup"}"""
                     method == "POST" && path == "/auth/v1/onboarding/backup/recovery-codes/generate" ->
@@ -224,7 +226,7 @@ class AuthControllerTest {
             responder = { method, path, _ ->
                 when {
                     method == "POST" && path == "/auth/v1/signin/request-otp" ->
-                        200 to """{"challenge_id":"ch-2","expires_in_seconds":600}"""
+                        200 to """{"challenge_id":"ch-2","expires_in_seconds":600,"otp_length":6}"""
                     method == "POST" && path == "/auth/v1/signin/verify-otp" ->
                         200 to """{"account_id":"acc-1","session_token":"sid2.sec","session_id":"sid2","backup_verification_required":true,"backup_method":"google","next_step":"verify_backup"}"""
                     method == "POST" && path == "/auth/v1/auth/nonce" ->
@@ -304,13 +306,28 @@ class AuthControllerTest {
             ctrl.openSessionManagement()
             awaitAuth(ctrl) { it.stage == AuthStage.SESSION_MANAGEMENT && !it.isBusy }
 
-            // Server 500 -> do NOT wipe local credentials, do NOT transition to WELCOME!
+            // Server 500 -> transition to recoverable SIGNING_OUT state, keep local credentials, allow cancel & force-local
             ctrl.logout()
-            awaitAuth(ctrl) { !it.isBusy && it.errorMessage != null }
+            awaitAuth(ctrl) { !it.isBusy && it.stage == AuthStage.SIGNING_OUT && it.logoutUncertain }
             assertEquals("sid.secret", store.currentSession()?.sessionToken)
+            assertNotNull(ctrl.uiState.value.errorMessage)
+
+            // Cancelling returns cleanly to origin stage (SESSION_MANAGEMENT)
+            ctrl.cancelFailedSignOut()
             assertEquals(AuthStage.SESSION_MANAGEMENT, ctrl.uiState.value.stage)
+            assertEquals("sid.secret", store.currentSession()?.sessionToken)
+
+            // Failed sign-out can also explicitly choose local sign-out anyway
+            ctrl.logout()
+            awaitAuth(ctrl) { !it.isBusy && it.stage == AuthStage.SIGNING_OUT && it.logoutUncertain }
+            ctrl.forceLocalSignOut()
+            assertEquals(AuthStage.WELCOME, ctrl.uiState.value.stage)
+            assertEquals("", store.currentSession()?.sessionToken)
 
             // Server 200 -> local credentials cleared & WELCOME shown
+            store.saveSession(initial)
+            ctrl.bootstrap()
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
             logoutStatus = 200
             ctrl.logout()
             awaitAuth(ctrl) { it.stage == AuthStage.WELCOME }
@@ -360,6 +377,110 @@ class AuthControllerTest {
             ctrl.submitDobAndDeclaration()
             awaitAuth(ctrl) { !it.isBusy && it.errorMessage != null }
             assertEquals(AuthStage.DOB_DECLARATION, ctrl.uiState.value.stage)
+            assertTrue(ctrl.uiState.value.hasPendingSessionSave)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `configurable otp_length 8 works without 6-digit truncation`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val store = InMemorySessionStore(StoredAuthSession("http://127.0.0.1:$port", ""))
+            var verifiedCode = ""
+            responder = { method, path, body ->
+                when {
+                    method == "POST" && path == "/auth/v1/signin/request-otp" ->
+                        200 to """{"challenge_id":"ch-8","expires_in_seconds":600,"otp_length":8}"""
+                    method == "POST" && path == "/auth/v1/signin/verify-otp" -> {
+                        verifiedCode = body["otp_code"] as? String ?: ""
+                        200 to """{"account_id":"acc-8","session_token":"sid8.sec","session_id":"sid8","backup_verification_required":true,"backup_method":"recovery_codes","next_step":"verify_backup"}"""
+                    }
+                    else -> 404 to """{"code":"not_found","message":"Not found"}"""
+                }
+            }
+
+            val ctrl = AuthController(HttpAuthRepository(store), store, scope)
+            ctrl.bootstrap()
+            ctrl.startSignIn()
+            ctrl.updatePhoneNumber("9876543210")
+            ctrl.submitSigninPhone()
+            awaitAuth(ctrl) { it.stage == AuthStage.OTP_ENTRY }
+            assertEquals(8, ctrl.uiState.value.otpLength)
+
+            // Typing 6 digits fails client length check against configured otpLength=8
+            ctrl.updateOtpCode("123456")
+            ctrl.submitOtpVerification()
+            assertTrue(ctrl.uiState.value.errorMessage?.contains("8-digit") == true)
+
+            // Typing 10 digits keeps 8 digits (not truncated to 6!) and verifies cleanly
+            ctrl.updateOtpCode("1234567890")
+            assertEquals("12345678", ctrl.uiState.value.otpCodeInput)
+            ctrl.submitOtpVerification()
+            awaitAuth(ctrl) { it.stage == AuthStage.NEW_DEVICE_BACKUP }
+            assertEquals("12345678", verifiedCode)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `recovery token is retained for storage retry without re-consuming recovery code and read errors fail closed`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            var recoveryCalls = 0
+            var allowSave = false
+            var backingSession: StoredAuthSession? = StoredAuthSession("http://127.0.0.1:$port", "")
+            val flakeyStore = object : SessionStore {
+                override fun readSession(): SessionReadResult = SessionReadResult.Loaded(backingSession)
+                override fun currentSession(): StoredAuthSession? = backingSession
+                override fun saveSession(session: StoredAuthSession): Boolean {
+                    if (!allowSave) return false
+                    backingSession = session
+                    return true
+                }
+                override fun clearAuthCredentials(): Boolean = true
+            }
+            responder = { method, path, _ ->
+                when {
+                    method == "POST" && path == "/auth/v1/recovery/start" -> {
+                        recoveryCalls += 1
+                        200 to """{"session_token":"rec-sid.secret","session_id":"rec-sid","session_scope":"recovery_restricted","next_step":"phone_replace"}"""
+                    }
+                    method == "GET" && path == "/auth/v1/account/status" ->
+                        200 to """{"account_id":"acc-rec","session_id":"rec-sid","display_name":"Riya","declared_age":27,"mobile_verified":true,"backup_established":true,"backup_method":"recovery_codes","backup_verified":true,"session_scope":"recovery_restricted","verification_state":"recovery_restricted","access_eligible":false}"""
+                    else -> 404 to """{"code":"not_found","message":"Not found"}"""
+                }
+            }
+
+            val ctrl = AuthController(HttpAuthRepository(flakeyStore), flakeyStore, scope)
+            ctrl.bootstrap()
+            ctrl.startAccountRecovery()
+            ctrl.selectRecoveryMethod(BackupMethod.RECOVERY_CODES)
+            ctrl.updateRecoveryOldPhone("9876543210")
+            ctrl.updateRecoveryCodeInput("LAST-CODE-1234")
+            ctrl.startRestrictedRecoverySession()
+            awaitAuth(ctrl) { !it.isBusy && it.hasPendingSessionSave }
+            assertEquals(1, recoveryCalls)
+
+            // Storage recovers -> retrySavePendingSession persists the retained token WITHOUT calling /recovery/start again!
+            allowSave = true
+            ctrl.retrySavePendingSession()
+            awaitAuth(ctrl) { !it.isBusy && !it.hasPendingSessionSave && it.stage == AuthStage.RESTRICTED_RECOVERY }
+            assertEquals(1, recoveryCalls)
+            assertEquals("rec-sid.secret", backingSession?.sessionToken)
+
+            // Corrupted EncryptedSessionStore init/read fails closed cleanly without crashing startup
+            val brokenEncryptedStore = EncryptedSessionStore(
+                prefsProvider = { null },
+                initErrorProvider = { "Keystore unavailable" },
+            )
+            assertTrue(brokenEncryptedStore.readSession() is SessionReadResult.Failed)
+            val brokenCtrl = AuthController(HttpAuthRepository(brokenEncryptedStore), brokenEncryptedStore, scope)
+            brokenCtrl.bootstrap()
+            assertEquals(AuthStage.UNCONFIGURED, brokenCtrl.uiState.value.stage)
+            assertEquals("Keystore unavailable", brokenCtrl.uiState.value.errorMessage)
         } finally {
             scope.cancel()
         }

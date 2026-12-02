@@ -486,7 +486,11 @@ def create_slice_app(
         svc: Annotated[MeetupParticipationService, Depends(_require_service)],
     ) -> RequestMutationResponse:
         try:
-            res = svc.create_interest(plan_id=plan_id, actor_id=actor.actor_id)
+            res = svc.create_interest(
+                plan_id=plan_id,
+                actor_id=actor.actor_id,
+                require_active_account=actor.account_backed,
+            )
         except ValueError:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

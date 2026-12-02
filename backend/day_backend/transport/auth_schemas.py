@@ -38,6 +38,7 @@ class OtpDispatchResponse(BaseModel):
 
     challenge_id: str
     expires_in_seconds: int
+    otp_length: int
 
 
 class PhoneOtpVerifyRequest(BaseModel):

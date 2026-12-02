@@ -85,6 +85,9 @@ class _FakeWriteTx:
         self._requests = dict(state.requests)
         self._plan_locked = False
 
+    def lock_active_account(self, account_id: str) -> bool:
+        return False
+
     def lock_plan(self, plan_id: str) -> StoredPlan | None:
         self._state.call_log.append(f"lock_plan:{plan_id}")
         if self._state.fail_on_lock is not None:

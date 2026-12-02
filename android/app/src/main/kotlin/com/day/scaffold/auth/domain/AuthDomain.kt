@@ -18,6 +18,7 @@ enum class AuthStage {
     AUTHENTICATED_MEETUPS,
     DOB_CORRECTION,
     SESSION_MANAGEMENT,
+    SIGNING_OUT,
 }
 
 enum class OtpPurpose {
@@ -38,7 +39,13 @@ data class StoredAuthSession(
     val sessionId: String? = null,
 )
 
+sealed interface SessionReadResult {
+    data class Loaded(val session: StoredAuthSession?) : SessionReadResult
+    data class Failed(val message: String) : SessionReadResult
+}
+
 interface SessionStore {
+    fun readSession(): SessionReadResult = SessionReadResult.Loaded(currentSession())
     fun currentSession(): StoredAuthSession?
     fun saveSession(session: StoredAuthSession): Boolean
     fun clearAuthCredentials(): Boolean
@@ -67,6 +74,7 @@ data class OnboardingStartOutcome(
 data class OtpDispatchOutcome(
     val challengeId: String,
     val expiresInSeconds: Int,
+    val otpLength: Int = 6,
 )
 
 data class SigninVerifyOutcome(
@@ -116,7 +124,11 @@ sealed interface AuthFailure {
     data class RateLimited(val message: String) : AuthFailure
     data class Validation(val code: String, val message: String) : AuthFailure
     data class ServerError(val code: String, val message: String) : AuthFailure
-    data class LocalStorageFailure(val message: String, val serverCommitted: Boolean = false) : AuthFailure
+    data class LocalStorageFailure(
+        val message: String,
+        val serverCommitted: Boolean = false,
+        val pendingSession: StoredAuthSession? = null,
+    ) : AuthFailure
 }
 
 sealed interface AuthResult<out T> {

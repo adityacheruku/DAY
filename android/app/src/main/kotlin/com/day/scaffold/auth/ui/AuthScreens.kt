@@ -60,114 +60,132 @@ fun AuthScreenHost(
     devOtpHelperButton: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    when (state.stage) {
-        AuthStage.CHECKING_SESSION -> LoadingAuthScreen(modifier = modifier)
-        AuthStage.UNCONFIGURED -> UnconfiguredAuthScreen(
-            message = state.errorMessage ?: "Authentication is not configured for this build.",
-            modifier = modifier,
-        )
-        AuthStage.WELCOME -> WelcomeAuthScreen(
-            state = state,
-            onCreateAccount = controller::startCreateAccount,
-            onSignIn = controller::startSignIn,
-            onRecoverAccount = controller::startAccountRecovery,
-            modifier = modifier,
-        )
-        AuthStage.DOB_DECLARATION -> DOBDeclarationScreen(
-            state = state,
-            onDisplayNameChange = controller::updateDisplayName,
-            onDobChange = controller::updateDobInput,
-            onDeclarationChange = controller::updateAdultDeclaration,
-            onContinue = controller::submitDobAndDeclaration,
-            onBack = controller::goToWelcome,
-            modifier = modifier,
-        )
-        AuthStage.PHONE_ENTRY -> PhoneEntryScreen(
-            title = "Verify mobile number",
-            subtitle = "Every Day account requires a verified mobile number. SMS alone cannot replace backup verification on new devices.",
-            state = state,
-            onCountryCodeChange = controller::updateCountryCode,
-            onPhoneChange = controller::updatePhoneNumber,
-            onSubmit = controller::submitOnboardingPhone,
-            onBack = controller::goToWelcome,
-            modifier = modifier,
-        )
-        AuthStage.OTP_ENTRY -> OTPEntryScreen(
-            state = state,
-            onOtpChange = controller::updateOtpCode,
-            onVerify = controller::submitOtpVerification,
-            onResend = controller::resendOtp,
-            onBack = controller::goToWelcome,
-            devOtpHelperButton = devOtpHelperButton,
-            modifier = modifier,
-        )
-        AuthStage.BACKUP_SETUP -> BackupSetupScreen(
-            state = state,
-            onChooseGoogle = controller::chooseGoogleBackup,
-            onChooseRecoveryCodes = controller::chooseRecoveryCodesBackup,
-            modifier = modifier,
-        )
-        AuthStage.GOOGLE_LINK -> GoogleLinkScreen(
-            state = state,
-            onLinkGoogle = controller::linkGoogleBackupNow,
-            onBackToBackupChoice = controller::backToBackupSetup,
-            modifier = modifier,
-        )
-        AuthStage.RECOVERY_CODE_SETUP -> RecoveryCodeSetupScreen(
-            state = state,
-            onAcknowledgeChanged = controller::updateRecoveryCodesAcknowledged,
-            onDone = controller::acknowledgeRecoveryCodesDone,
-            modifier = modifier,
-        )
-        AuthStage.SIGN_IN -> SignInScreen(
-            state = state,
-            onCountryCodeChange = controller::updateCountryCode,
-            onPhoneChange = controller::updatePhoneNumber,
-            onSubmit = controller::submitSigninPhone,
-            onRecover = controller::startAccountRecovery,
-            onBack = controller::goToWelcome,
-            modifier = modifier,
-        )
-        AuthStage.NEW_DEVICE_BACKUP -> NewDeviceVerificationScreen(
-            state = state,
-            onVerifyGoogle = controller::verifyNewDeviceWithGoogle,
-            onRecoveryCodeChange = controller::updateRecoveryCodeInput,
-            onVerifyRecoveryCode = controller::verifyNewDeviceWithRecoveryCode,
-            onSignOut = controller::logout,
-            modifier = modifier,
-        )
-        AuthStage.RESTRICTED_RECOVERY -> RestrictedRecoveryScreen(
-            state = state,
-            onSelectMethod = controller::selectRecoveryMethod,
-            onOldPhoneChange = controller::updateRecoveryOldPhone,
-            onRecoveryCodeChange = controller::updateRecoveryCodeInput,
-            onStartRecovery = controller::startRestrictedRecoverySession,
-            onCountryCodeChange = controller::updateCountryCode,
-            onNewPhoneChange = controller::updatePhoneNumber,
-            onRequestReplaceOtp = controller::requestPhoneReplaceOtp,
-            onOtpChange = controller::updateOtpCode,
-            onSubmitReplace = controller::submitPhoneReplace,
-            onExit = controller::goToWelcome,
-            devOtpHelperButton = devOtpHelperButton,
-            modifier = modifier,
-        )
-        AuthStage.DOB_CORRECTION -> DOBCorrectionRequestScreen(
-            state = state,
-            onDobChange = controller::updateDobCorrectionInput,
-            onReasonChange = controller::updateDobCorrectionReason,
-            onSubmit = controller::submitDobCorrection,
-            onBack = controller::returnToMeetups,
-            modifier = modifier,
-        )
-        AuthStage.SESSION_MANAGEMENT -> SessionManagementScreen(
-            state = state,
-            onRevokeOthers = controller::revokeOtherSessions,
-            onSignOut = controller::logout,
-            onDeleteAccount = controller::deleteAccount,
-            onBack = controller::returnToMeetups,
-            modifier = modifier,
-        )
-        AuthStage.AUTHENTICATED_MEETUPS -> Unit
+    Column(modifier = modifier.fillMaxSize()) {
+        if (state.hasPendingSessionSave) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(DayPalette.SurfaceWhite)
+                    .statusBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+            ) {
+                AuthBanner(
+                    text = state.errorMessage
+                        ?: "Session updated on server, but local encrypted storage could not save it.",
+                    isError = true,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                PrimaryAuthButton(
+                    text = "Retry saving session",
+                    onClick = controller::retrySavePendingSession,
+                    isBusy = state.isBusy,
+                )
+            }
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (state.stage) {
+                AuthStage.CHECKING_SESSION -> LoadingAuthScreen()
+                AuthStage.UNCONFIGURED -> UnconfiguredAuthScreen(
+                    message = state.errorMessage ?: "Authentication is not configured for this build.",
+                )
+                AuthStage.WELCOME -> WelcomeAuthScreen(
+                    state = state,
+                    onCreateAccount = controller::startCreateAccount,
+                    onSignIn = controller::startSignIn,
+                    onRecoverAccount = controller::startAccountRecovery,
+                )
+                AuthStage.DOB_DECLARATION -> DOBDeclarationScreen(
+                    state = state,
+                    onDisplayNameChange = controller::updateDisplayName,
+                    onDobChange = controller::updateDobInput,
+                    onDeclarationChange = controller::updateAdultDeclaration,
+                    onContinue = controller::submitDobAndDeclaration,
+                    onBack = controller::goToWelcome,
+                )
+                AuthStage.PHONE_ENTRY -> PhoneEntryScreen(
+                    title = "Verify mobile number",
+                    subtitle = "Every Day account requires a verified mobile number. SMS alone cannot replace backup verification on new devices.",
+                    state = state,
+                    onCountryCodeChange = controller::updateCountryCode,
+                    onPhoneChange = controller::updatePhoneNumber,
+                    onSubmit = controller::submitOnboardingPhone,
+                    onBack = controller::goToWelcome,
+                )
+                AuthStage.OTP_ENTRY -> OTPEntryScreen(
+                    state = state,
+                    onOtpChange = controller::updateOtpCode,
+                    onVerify = controller::submitOtpVerification,
+                    onResend = controller::resendOtp,
+                    onBack = controller::goToWelcome,
+                    devOtpHelperButton = devOtpHelperButton,
+                )
+                AuthStage.BACKUP_SETUP -> BackupSetupScreen(
+                    state = state,
+                    onChooseGoogle = controller::chooseGoogleBackup,
+                    onChooseRecoveryCodes = controller::chooseRecoveryCodesBackup,
+                )
+                AuthStage.GOOGLE_LINK -> GoogleLinkScreen(
+                    state = state,
+                    onLinkGoogle = controller::linkGoogleBackupNow,
+                    onBackToBackupChoice = controller::backToBackupSetup,
+                )
+                AuthStage.RECOVERY_CODE_SETUP -> RecoveryCodeSetupScreen(
+                    state = state,
+                    onAcknowledgeChanged = controller::updateRecoveryCodesAcknowledged,
+                    onDone = controller::acknowledgeRecoveryCodesDone,
+                )
+                AuthStage.SIGN_IN -> SignInScreen(
+                    state = state,
+                    onCountryCodeChange = controller::updateCountryCode,
+                    onPhoneChange = controller::updatePhoneNumber,
+                    onSubmit = controller::submitSigninPhone,
+                    onRecover = controller::startAccountRecovery,
+                    onBack = controller::goToWelcome,
+                )
+                AuthStage.NEW_DEVICE_BACKUP -> NewDeviceVerificationScreen(
+                    state = state,
+                    onVerifyGoogle = controller::verifyNewDeviceWithGoogle,
+                    onRecoveryCodeChange = controller::updateRecoveryCodeInput,
+                    onVerifyRecoveryCode = controller::verifyNewDeviceWithRecoveryCode,
+                    onSignOut = controller::logout,
+                )
+                AuthStage.RESTRICTED_RECOVERY -> RestrictedRecoveryScreen(
+                    state = state,
+                    onSelectMethod = controller::selectRecoveryMethod,
+                    onOldPhoneChange = controller::updateRecoveryOldPhone,
+                    onRecoveryCodeChange = controller::updateRecoveryCodeInput,
+                    onStartRecovery = controller::startRestrictedRecoverySession,
+                    onCountryCodeChange = controller::updateCountryCode,
+                    onNewPhoneChange = controller::updatePhoneNumber,
+                    onRequestReplaceOtp = controller::requestPhoneReplaceOtp,
+                    onOtpChange = controller::updateOtpCode,
+                    onSubmitReplace = controller::submitPhoneReplace,
+                    onExit = controller::goToWelcome,
+                    devOtpHelperButton = devOtpHelperButton,
+                )
+                AuthStage.DOB_CORRECTION -> DOBCorrectionRequestScreen(
+                    state = state,
+                    onDobChange = controller::updateDobCorrectionInput,
+                    onReasonChange = controller::updateDobCorrectionReason,
+                    onSubmit = controller::submitDobCorrection,
+                    onBack = controller::returnToMeetups,
+                )
+                AuthStage.SESSION_MANAGEMENT -> SessionManagementScreen(
+                    state = state,
+                    onRevokeOthers = controller::revokeOtherSessions,
+                    onSignOut = controller::logout,
+                    onDeleteAccount = controller::deleteAccount,
+                    onBack = controller::returnToMeetups,
+                )
+                AuthStage.SIGNING_OUT -> SigningOutScreen(
+                    state = state,
+                    onRetrySignOut = controller::logout,
+                    onForceLocalSignOut = controller::forceLocalSignOut,
+                    onCancel = controller::cancelFailedSignOut,
+                )
+                AuthStage.AUTHENTICATED_MEETUPS -> Unit
+            }
+        }
     }
 }
 
@@ -480,7 +498,7 @@ private fun OTPEntryScreen(
 ) {
     AuthScaffold(
         title = "Enter verification code",
-        subtitle = "We sent a 6-digit code to ${state.activeE164Phone}.",
+        subtitle = "We sent a ${state.otpLength}-digit code to ${state.activeE164Phone}.",
         errorMessage = state.errorMessage,
         infoBanner = state.infoBanner,
         onBack = onBack,
@@ -489,7 +507,7 @@ private fun OTPEntryScreen(
         OutlinedTextField(
             value = state.otpCodeInput,
             onValueChange = onOtpChange,
-            label = { Text("6-digit code") },
+            label = { Text("${state.otpLength}-digit code") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth(),
@@ -856,7 +874,7 @@ private fun RestrictedRecoveryScreen(
                 OutlinedTextField(
                     value = state.otpCodeInput,
                     onValueChange = onOtpChange,
-                    label = { Text("6-digit verification code") },
+                    label = { Text("${state.otpLength}-digit verification code") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
@@ -991,6 +1009,56 @@ private fun SessionManagementScreen(
                 text = "Delete account permanently",
                 style = DayTypography.LabelSemiBold.copy(color = DayPalette.WithdrawRed),
             )
+        }
+    }
+}
+
+@Composable
+private fun SigningOutScreen(
+    state: AuthUiState,
+    onRetrySignOut: () -> Unit,
+    onForceLocalSignOut: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AuthScaffold(
+        title = if (state.isBusy) "Signing out..." else "Sign out incomplete",
+        subtitle = if (state.isBusy) {
+            "Confirming session revocation with the Day server."
+        } else {
+            "We could not confirm whether the server ended your session."
+        },
+        errorMessage = state.errorMessage,
+        onBack = if (!state.isBusy) onCancel else null,
+        modifier = modifier,
+    ) {
+        if (state.isBusy) {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator(color = DayPalette.InkPrimary)
+            }
+        } else {
+            PrimaryAuthButton(
+                text = "Retry sign out",
+                onClick = onRetrySignOut,
+                isBusy = state.isBusy,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            SecondaryAuthButton(
+                text = "Sign out this device anyway",
+                onClick = onForceLocalSignOut,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text("Return", style = DayTypography.Secondary)
+            }
         }
     }
 }

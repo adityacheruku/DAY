@@ -89,7 +89,8 @@ class MainActivity : ComponentActivity() {
                     vm.meetupController.loadMeetups()
                 } else if (authState.stage != AuthStage.AUTHENTICATED_MEETUPS &&
                     authState.stage != AuthStage.DOB_CORRECTION &&
-                    authState.stage != AuthStage.SESSION_MANAGEMENT
+                    authState.stage != AuthStage.SESSION_MANAGEMENT &&
+                    authState.stage != AuthStage.SIGNING_OUT
                 ) {
                     vm.meetupController.resetForSignedOutAccount()
                 }
@@ -117,10 +118,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onOpenDobCorrection = vm.authController::openDobCorrection,
                         onOpenSessionManagement = vm.authController::openSessionManagement,
-                        onSignOut = {
-                            vm.meetupController.resetForSignedOutAccount()
-                            vm.authController.logout()
-                        },
+                        onSignOut = vm.authController::logout,
                     )
                 } else {
                     AuthScreenHost(

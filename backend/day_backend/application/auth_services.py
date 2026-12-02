@@ -17,6 +17,7 @@ import uuid
 from day_backend.application.auth_ports import (
     AuthDuplicateError,
     AuthPersistenceError,
+    AuthStateConflictError,
     AuthTransaction,
     AuthUnitOfWork,
     FailClosedGoogleTokenVerifier,
@@ -83,6 +84,7 @@ class AuthPolicyConfig:
     otp_max_attempts: int
     otp_max_dispatch_per_window: int
     otp_max_attempt_per_window: int
+    otp_rate_window_seconds: int
     session_ttl_days: int
     nonce_ttl_seconds: int
 
@@ -95,6 +97,8 @@ class AuthPolicyConfig:
             raise ValueError("otp_max_attempts must be between 1 and 10.")
         if self.otp_max_dispatch_per_window < 1 or self.otp_max_attempt_per_window < 1:
             raise ValueError("Rate-limit window budgets must be >= 1.")
+        if not (60 <= self.otp_rate_window_seconds <= 86400):
+            raise ValueError("otp_rate_window_seconds must be between 60 and 86400.")
         if self.session_ttl_days < 1 or self.nonce_ttl_seconds < 30:
             raise ValueError("Session and nonce TTLs must be positive.")
 
@@ -158,6 +162,7 @@ class OtpRequestResult:
     outcome: AuthOutcome
     challenge_id: str | None = None
     expires_in_seconds: int = 0
+    otp_length: int = 0
     reason: AuthReason | None = None
 
 
@@ -418,11 +423,13 @@ class AuthService:
             )
         normalized_e164, phone_hash = parsed
 
-        # PR22-R1: refuse onboarding phone OTP if account already has a verified phone
+        # PR22-R1 / PR22-C1: commit challenge first, then dispatch SMS outside transaction locks.
+        prepared_challenge_id: str | None = None
+        otp_code: str | None = None
         try:
             with self._uow.write_transaction() as tx:
                 now = tx.read_clock()
-                account = tx.find_account_by_id(account_id)
+                account = tx.find_account_by_id_for_update(account_id)
                 if account is None:
                     return OtpRequestResult(
                         outcome=AuthOutcome.REJECTED,
@@ -433,20 +440,30 @@ class AuthService:
                         outcome=AuthOutcome.REJECTED,
                         reason=AuthReason.PHONE_ALREADY_VERIFIED,
                     )
-                return self._dispatch_otp_in_tx(
+                prep = self._prepare_otp_in_tx(
                     tx,
                     now=now,
                     phone_hash=phone_hash,
-                    phone_e164=normalized_e164,
                     purpose="phone_verify",
                     account_id=account_id,
                     policy=policy,
                 )
+                if isinstance(prep, OtpRequestResult):
+                    return prep
+                prepared_challenge_id, otp_code = prep
         except AuthPersistenceError:
             return OtpRequestResult(
                 outcome=AuthOutcome.CONTENTION,
                 reason=AuthReason.PERSISTENCE_UNAVAILABLE,
             )
+
+        assert prepared_challenge_id is not None and otp_code is not None
+        return self._deliver_committed_otp(
+            challenge_id=prepared_challenge_id,
+            phone_e164=normalized_e164,
+            otp_code=otp_code,
+            policy=policy,
+        )
 
     def verify_onboarding_phone_otp(
         self,
@@ -478,20 +495,22 @@ class AuthService:
         try:
             with self._uow.write_transaction() as tx:
                 now = tx.read_clock()
-                account = tx.find_account_by_id(account_id)
+                # PR22-R1: lock account row to serialize concurrent phone verification writes.
+                account = tx.find_account_by_id_for_update(account_id)
                 if account is None:
                     return OnboardingPhoneVerifyResult(
                         outcome=AuthOutcome.REJECTED,
                         reason=AuthReason.ACCOUNT_NOT_FOUND,
                     )
-                # PR22-R1: an old onboarding session cannot overwrite an already-verified phone.
                 if account.phone_hash is not None or account.phone_verified_at is not None:
                     return OnboardingPhoneVerifyResult(
                         outcome=AuthOutcome.REJECTED,
                         reason=AuthReason.PHONE_ALREADY_VERIFIED,
                     )
 
-                window_start = _otp_window_start(now)
+                window_start = _otp_window_start(
+                    now, window_seconds=policy.otp_rate_window_seconds
+                )
                 attempt_count = tx.increment_otp_attempt(
                     phone_hash=phone_hash, window_start=window_start
                 )
@@ -551,14 +570,21 @@ class AuthService:
                         reason=AuthReason.PHONE_ALREADY_REGISTERED,
                     )
 
-                tx.set_account_verified_phone(
+                updated = tx.set_account_verified_phone_if_unverified(
                     account_id=account_id, phone_hash=phone_hash, verified_at=now
                 )
+                if updated is None:
+                    raise AuthStateConflictError("Phone already verified concurrently")
                 return OnboardingPhoneVerifyResult(
                     outcome=AuthOutcome.APPLIED,
                     phone_verified=True,
                     next_step="backup_setup",
                 )
+        except AuthStateConflictError:
+            return OnboardingPhoneVerifyResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.PHONE_ALREADY_VERIFIED,
+            )
         except AuthDuplicateError:
             return OnboardingPhoneVerifyResult(
                 outcome=AuthOutcome.REJECTED,
@@ -644,7 +670,8 @@ class AuthService:
         try:
             with self._uow.write_transaction() as tx:
                 now = tx.read_clock()
-                account = tx.find_account_by_id(account_id)
+                # PR22-R5: serialize recovery set generation/acknowledgment on account row.
+                account = tx.find_account_by_id_for_update(account_id)
                 if account is None:
                     return BackupSetupResult(
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.ACCOUNT_NOT_FOUND
@@ -729,7 +756,8 @@ class AuthService:
         try:
             with self._uow.write_transaction() as tx:
                 now = tx.read_clock()
-                account = tx.find_account_by_id(account_id)
+                # PR22-R5: serialize recovery set generation/acknowledgment on account row.
+                account = tx.find_account_by_id_for_update(account_id)
                 if account is None:
                     return BackupSetupResult(
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.ACCOUNT_NOT_FOUND
@@ -811,7 +839,8 @@ class AuthService:
         try:
             with self._uow.write_transaction() as tx:
                 now = tx.read_clock()
-                account = tx.find_account_by_id(account_id)
+                # PR22-R5: serialize recovery set generation/acknowledgment on account row.
+                account = tx.find_account_by_id_for_update(account_id)
                 if account is None:
                     return BackupSetupResult(
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.ACCOUNT_NOT_FOUND
@@ -829,8 +858,10 @@ class AuthService:
                         reason=AuthReason.SESSION_SCOPE_INVALID,
                     )
 
-                # PR22-R5: Verify exact displayed set_id belongs to this account & is unsuperseded.
-                target_set = tx.find_recovery_set_by_id(account_id=account_id, set_id=clean_set_id)
+                # PR22-R5: Lock exact displayed set_id and verify it belongs to this account & is unsuperseded.
+                target_set = tx.find_recovery_set_by_id_for_update(
+                    account_id=account_id, set_id=clean_set_id
+                )
                 if target_set is None or target_set.superseded_at is not None:
                     return BackupSetupResult(
                         outcome=AuthOutcome.REJECTED,
@@ -840,7 +871,8 @@ class AuthService:
                 tx.supersede_other_recovery_sets(
                     account_id=account_id, keep_set_id=clean_set_id, superseded_at=now
                 )
-                tx.acknowledge_recovery_set(clean_set_id)
+                if not tx.acknowledge_recovery_set(clean_set_id):
+                    raise AuthStateConflictError("Target recovery code set was superseded")
                 tx.upsert_backup_method(
                     account_id=account_id, method="recovery_codes", established_at=now
                 )
@@ -861,6 +893,11 @@ class AuthService:
                     set_id=clean_set_id,
                     onboarding_complete=True,
                 )
+        except AuthStateConflictError:
+            return BackupSetupResult(
+                outcome=AuthOutcome.REJECTED,
+                reason=AuthReason.NO_ACTIVE_RECOVERY_SET,
+            )
         except AuthPersistenceError:
             return BackupSetupResult(
                 outcome=AuthOutcome.CONTENTION,
@@ -880,11 +917,15 @@ class AuthService:
             return OtpRequestResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.INVALID_PHONE)
         normalized_e164, phone_hash = parsed
 
+        prepared_challenge_id: str | None = None
+        otp_code: str | None = None
         try:
             with self._uow.write_transaction() as tx:
                 now = tx.read_clock()
                 account = tx.find_account_by_phone_hash(phone_hash)
-                window_start = _otp_window_start(now)
+                window_start = _otp_window_start(
+                    now, window_seconds=policy.otp_rate_window_seconds
+                )
                 dispatch_count = tx.increment_otp_dispatch(
                     phone_hash=phone_hash, window_start=window_start
                 )
@@ -897,23 +938,34 @@ class AuthService:
                         outcome=AuthOutcome.APPLIED,
                         challenge_id=str(uuid.uuid4()),
                         expires_in_seconds=policy.otp_ttl_seconds,
+                        otp_length=policy.otp_length,
                     )
 
-                return self._dispatch_otp_in_tx(
+                prep = self._prepare_otp_in_tx(
                     tx,
                     now=now,
                     phone_hash=phone_hash,
-                    phone_e164=normalized_e164,
                     purpose="new_device",
                     account_id=account.account_id,
                     policy=policy,
                     already_counted_dispatch=True,
                 )
+                if isinstance(prep, OtpRequestResult):
+                    return prep
+                prepared_challenge_id, otp_code = prep
         except AuthPersistenceError:
             return OtpRequestResult(
                 outcome=AuthOutcome.CONTENTION,
                 reason=AuthReason.PERSISTENCE_UNAVAILABLE,
             )
+
+        assert prepared_challenge_id is not None and otp_code is not None
+        return self._deliver_committed_otp(
+            challenge_id=prepared_challenge_id,
+            phone_e164=normalized_e164,
+            otp_code=otp_code,
+            policy=policy,
+        )
 
     def verify_signin_otp(
         self,
@@ -936,7 +988,9 @@ class AuthService:
         try:
             with self._uow.write_transaction() as tx:
                 now = tx.read_clock()
-                window_start = _otp_window_start(now)
+                window_start = _otp_window_start(
+                    now, window_seconds=policy.otp_rate_window_seconds
+                )
                 attempt_count = tx.increment_otp_attempt(
                     phone_hash=phone_hash, window_start=window_start
                 )
@@ -1278,23 +1332,35 @@ class AuthService:
         if parsed is None:
             return OtpRequestResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.INVALID_PHONE)
         normalized_e164, phone_hash = parsed
+        prepared_challenge_id: str | None = None
+        otp_code: str | None = None
         try:
             with self._uow.write_transaction() as tx:
                 now = tx.read_clock()
-                return self._dispatch_otp_in_tx(
+                prep = self._prepare_otp_in_tx(
                     tx,
                     now=now,
                     phone_hash=phone_hash,
-                    phone_e164=normalized_e164,
                     purpose="phone_replace",
                     account_id=account_id,
                     policy=policy,
                 )
+                if isinstance(prep, OtpRequestResult):
+                    return prep
+                prepared_challenge_id, otp_code = prep
         except AuthPersistenceError:
             return OtpRequestResult(
                 outcome=AuthOutcome.CONTENTION,
                 reason=AuthReason.PERSISTENCE_UNAVAILABLE,
             )
+
+        assert prepared_challenge_id is not None and otp_code is not None
+        return self._deliver_committed_otp(
+            challenge_id=prepared_challenge_id,
+            phone_e164=normalized_e164,
+            otp_code=otp_code,
+            policy=policy,
+        )
 
     def complete_phone_replace(
         self,
@@ -1324,7 +1390,9 @@ class AuthService:
         try:
             with self._uow.write_transaction() as tx:
                 now = tx.read_clock()
-                window_start = _otp_window_start(now)
+                window_start = _otp_window_start(
+                    now, window_seconds=policy.otp_rate_window_seconds
+                )
                 attempt_count = tx.increment_otp_attempt(
                     phone_hash=new_phone_hash, window_start=window_start
                 )
@@ -1643,8 +1711,7 @@ class AuthService:
             )
         try:
             with self._uow.write_transaction() as tx:
-                now = tx.read_clock()
-                deleted = tx.delete_account_and_resolve_meetups(account_id, now)
+                deleted = tx.delete_account_and_resolve_meetups(account_id)
                 if not deleted:
                     return SimpleAuthResult(
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.ACCOUNT_NOT_FOUND
@@ -1675,20 +1742,21 @@ class AuthService:
         except AuthPersistenceError:
             return None
 
-    def _dispatch_otp_in_tx(
+    def _prepare_otp_in_tx(
         self,
         tx: AuthTransaction,
         *,
         now: datetime,
         phone_hash: str,
-        phone_e164: str,
         purpose: str,
         account_id: str | None,
         policy: AuthPolicyConfig,
         already_counted_dispatch: bool = False,
-    ) -> OtpRequestResult:
+    ) -> tuple[str, str] | OtpRequestResult:
         if not already_counted_dispatch:
-            window_start = _otp_window_start(now)
+            window_start = _otp_window_start(
+                now, window_seconds=policy.otp_rate_window_seconds
+            )
             dispatch_count = tx.increment_otp_dispatch(
                 phone_hash=phone_hash, window_start=window_start
             )
@@ -1711,30 +1779,54 @@ class AuthService:
             expires_at=otp_expires_at(now, ttl_seconds=policy.otp_ttl_seconds),
             nonce=nonce,
         )
+        return challenge.challenge_id, otp_code
+
+    def _deliver_committed_otp(
+        self,
+        *,
+        challenge_id: str,
+        phone_e164: str,
+        otp_code: str,
+        policy: AuthPolicyConfig,
+    ) -> OtpRequestResult:
+        """PR22-C1: dispatch SMS strictly *after* challenge TX commits."""
         try:
             self._sms.send_otp(phone_e164=phone_e164, otp_code=otp_code)
             return OtpRequestResult(
                 outcome=AuthOutcome.APPLIED,
-                challenge_id=challenge.challenge_id,
+                challenge_id=challenge_id,
                 expires_in_seconds=policy.otp_ttl_seconds,
+                otp_length=policy.otp_length,
             )
         except SmsUnavailableError:
+            self._best_effort_invalidate_challenge(challenge_id)
             return OtpRequestResult(
                 outcome=AuthOutcome.REJECTED, reason=AuthReason.SMS_UNAVAILABLE
             )
         except SmsRateLimitedError:
+            self._best_effort_invalidate_challenge(challenge_id)
             return OtpRequestResult(
                 outcome=AuthOutcome.REJECTED, reason=AuthReason.RATE_LIMITED
             )
         except SmsDispatchError:
+            # Ambiguous / failed post-commit dispatch: keep challenge valid until expiry
+            # or resend so a carrier timeout that still delivered can still verify cleanly.
             return OtpRequestResult(
                 outcome=AuthOutcome.REJECTED, reason=AuthReason.SMS_FAILED
             )
 
+    def _best_effort_invalidate_challenge(self, challenge_id: str) -> None:
+        try:
+            with self._uow.write_transaction() as comp_tx:
+                comp_tx.invalidate_otp_challenge_by_id(challenge_id, comp_tx.read_clock())
+        except AuthPersistenceError:
+            pass
 
-def _otp_window_start(evaluated_at: datetime) -> datetime:
-    utc = evaluated_at.astimezone(timezone.utc)
-    return utc.replace(minute=0, second=0, microsecond=0)
+
+def _otp_window_start(evaluated_at: datetime, *, window_seconds: int) -> datetime:
+    epoch_seconds = int(evaluated_at.astimezone(timezone.utc).timestamp())
+    bucket = (epoch_seconds // window_seconds) * window_seconds
+    return datetime.fromtimestamp(bucket, tz=timezone.utc)
 
 
 def _map_otp_reject_reason(reason: OtpVerifyReason) -> AuthReason:

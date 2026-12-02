@@ -170,11 +170,25 @@ class MeetupParticipationService:
         self._uow = uow
         self._id_generator = id_generator or (lambda: str(uuid.uuid4()))
 
-    def create_interest(self, *, plan_id: str, actor_id: str) -> CreateInterestResult:
+    def create_interest(
+        self,
+        *,
+        plan_id: str,
+        actor_id: str,
+        require_active_account: bool = False,
+    ) -> CreateInterestResult:
         plan_id = require_identifier(plan_id, "plan_id")
         actor_id = require_identifier(actor_id, "actor_id")
         try:
             with self._uow.write_transaction() as tx:
+                # PR22-R4: serialize account-backed interest writes against concurrent account
+                # deletion using global lock order: accounts -> plans -> join_requests.
+                account_present = tx.lock_active_account(actor_id)
+                if require_active_account and not account_present:
+                    return CreateInterestResult(
+                        outcome=MutationOutcome.REJECTED,
+                        reason=MutationReason.INACCESSIBLE,
+                    )
                 plan = tx.lock_plan(plan_id)
                 if plan is None:
                     return CreateInterestResult(

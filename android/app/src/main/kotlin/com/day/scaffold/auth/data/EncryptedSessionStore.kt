@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.day.scaffold.auth.domain.SessionReadResult
 import com.day.scaffold.auth.domain.SessionStore
 import com.day.scaffold.auth.domain.StoredAuthSession
 
@@ -11,35 +12,71 @@ import com.day.scaffold.auth.domain.StoredAuthSession
  * Jetpack EncryptedSharedPreferences-backed session store.
  * Persists only server baseUrl, opaque bearer token, accountId, and sessionId;
  * never stores DOB, phone numbers, OTPs, or recovery codes, and never clears
- * another account's unresolved-withdrawal guards.
+ * another account's unresolved-withdrawal guards. Fails closed cleanly without throwing
+ * if encrypted preferences fail to initialize, read, or write.
  */
 class EncryptedSessionStore internal constructor(
-    private val prefs: SharedPreferences,
+    private val prefsProvider: () -> SharedPreferences?,
+    private val initErrorProvider: () -> String? = { null },
     private val fallbackBaseUrl: String? = null,
 ) : SessionStore {
+
+    internal constructor(
+        prefs: SharedPreferences,
+        fallbackBaseUrl: String? = null,
+    ) : this(prefsProvider = { prefs }, fallbackBaseUrl = fallbackBaseUrl)
+
+    private constructor(
+        holder: LazyPrefsHolder,
+        fallbackBaseUrl: String?,
+    ) : this(
+        prefsProvider = holder::prefs,
+        initErrorProvider = holder::error,
+        fallbackBaseUrl = fallbackBaseUrl,
+    )
 
     constructor(
         context: Context,
         prefsName: String = DEFAULT_PREFS_NAME,
         fallbackBaseUrl: String? = null,
-    ) : this(createEncryptedPrefs(context.applicationContext, prefsName), fallbackBaseUrl)
+    ) : this(
+        holder = LazyPrefsHolder(context.applicationContext, prefsName),
+        fallbackBaseUrl = fallbackBaseUrl,
+    )
 
     @Synchronized
-    override fun currentSession(): StoredAuthSession? {
-        val baseUrl = prefs.getString(KEY_BASE_URL, null) ?: fallbackBaseUrl ?: return null
-        val token = prefs.getString(KEY_SESSION_TOKEN, null).orEmpty()
-        if (baseUrl.isBlank()) return null
-        return StoredAuthSession(
-            baseUrl = baseUrl,
-            sessionToken = token,
-            accountId = prefs.getString(KEY_ACCOUNT_ID, null),
-            sessionId = prefs.getString(KEY_SESSION_ID, null),
-        )
+    override fun readSession(): SessionReadResult {
+        val prefs = prefsProvider()
+        if (prefs == null) {
+            return SessionReadResult.Failed(
+                initErrorProvider() ?: "Encrypted session storage is unavailable on this device."
+            )
+        }
+        return try {
+            val baseUrl = prefs.getString(KEY_BASE_URL, null) ?: fallbackBaseUrl ?: return SessionReadResult.Loaded(null)
+            if (baseUrl.isBlank()) return SessionReadResult.Loaded(null)
+            val token = prefs.getString(KEY_SESSION_TOKEN, null).orEmpty()
+            SessionReadResult.Loaded(
+                StoredAuthSession(
+                    baseUrl = baseUrl,
+                    sessionToken = token,
+                    accountId = prefs.getString(KEY_ACCOUNT_ID, null),
+                    sessionId = prefs.getString(KEY_SESSION_ID, null),
+                )
+            )
+        } catch (_: Exception) {
+            SessionReadResult.Failed("Could not read encrypted session storage.")
+        }
     }
+
+    @Synchronized
+    override fun currentSession(): StoredAuthSession? =
+        (readSession() as? SessionReadResult.Loaded)?.session
 
     @Synchronized
     override fun saveSession(session: StoredAuthSession): Boolean =
         try {
+            val prefs = prefsProvider() ?: return false
             prefs.edit()
                 .putString(KEY_BASE_URL, session.baseUrl)
                 .putString(KEY_SESSION_TOKEN, session.sessionToken)
@@ -53,6 +90,7 @@ class EncryptedSessionStore internal constructor(
     @Synchronized
     override fun clearAuthCredentials(): Boolean =
         try {
+            val prefs = prefsProvider() ?: return false
             val baseUrl = prefs.getString(KEY_BASE_URL, null) ?: fallbackBaseUrl
             val editor = prefs.edit()
                 .remove(KEY_SESSION_TOKEN)
@@ -67,8 +105,41 @@ class EncryptedSessionStore internal constructor(
         }
 
     @Synchronized
-    fun clearAll() {
-        prefs.edit().clear().commit()
+    fun clearAll(): Boolean =
+        try {
+            prefsProvider()?.edit()?.clear()?.commit() ?: false
+        } catch (_: Exception) {
+            false
+        }
+
+    private class LazyPrefsHolder(context: Context, prefsName: String) {
+        private var resolved = false
+        private var cached: SharedPreferences? = null
+        private var initError: String? = null
+        private val appContext = context.applicationContext
+        private val name = prefsName
+
+        @Synchronized
+        private fun ensureInit() {
+            if (resolved) return
+            resolved = true
+            try {
+                cached = createEncryptedPrefs(appContext, name)
+            } catch (_: Throwable) {
+                cached = null
+                initError = "Encrypted session storage could not be initialized on this device."
+            }
+        }
+
+        fun prefs(): SharedPreferences? {
+            ensureInit()
+            return cached
+        }
+
+        fun error(): String? {
+            ensureInit()
+            return initError
+        }
     }
 
     companion object {
@@ -96,6 +167,8 @@ class EncryptedSessionStore internal constructor(
 class InMemorySessionStore(initialSession: StoredAuthSession? = null) : SessionStore {
     @Volatile
     private var session: StoredAuthSession? = initialSession
+
+    override fun readSession(): SessionReadResult = SessionReadResult.Loaded(session)
 
     override fun currentSession(): StoredAuthSession? = session
 
