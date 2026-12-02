@@ -17,12 +17,17 @@ from day_backend.application.auth_ports import (
     AuthPersistenceError,
     BackupMethodRecord,
     DobCorrectionRequestRecord,
+    DobReviewAuditEventRecord,
     FailClosedGoogleTokenVerifier,
+    FailClosedOtpProvider,
     FailClosedSmsProvider,
     GoogleIdentity,
     GoogleVerificationError,
     OtpChallengeRecord,
+    OtpDispatchRecord,
     RecoveryCodeSetRecord,
+    ReviewerAccountRecord,
+    ReviewerSessionRecord,
     SessionRecord,
     SmsDispatchError,
     SmsUnavailableError,
@@ -52,6 +57,14 @@ TEST_AUTH_POLICY = AuthPolicyConfig(
     otp_rate_window_seconds=3600,
     session_ttl_days=90,
     nonce_ttl_seconds=300,
+    otp_resend_cooldown_seconds=0,
+    otp_max_sends_per_challenge=4,
+    otp_max_dispatch_per_ip_window=50,
+    otp_max_dispatch_per_device_window=50,
+    dob_correction_cooldown_days=30,
+    dob_review_note_retention_days=90,
+    default_otp_channel="whatsapp",
+    sms_fallback_enabled=False,
 )
 
 
@@ -85,11 +98,16 @@ class _MemStore:
         self.nonces: dict[str, AuthNonceRecord] = {}
         self.otps: dict[str, OtpChallengeRecord] = {}
         self.otp_order: list[str] = []
+        self.otp_dispatches: dict[str, OtpDispatchRecord] = {}
         self.recovery_sets: dict[str, RecoveryCodeSetRecord] = {}
         self.recovery_codes: dict[str, list[tuple[str, str, datetime | None]]] = {}
         self.sessions: dict[str, SessionRecord] = {}
         self.rate_limits: dict[tuple[str, datetime], tuple[int, int]] = {}
+        self.abuse_limits: dict[tuple[str, str, datetime], tuple[int, int]] = {}
         self.dob_corrections: list[DobCorrectionRequestRecord] = []
+        self.reviewer_accounts: dict[str, ReviewerAccountRecord] = {}
+        self.reviewer_sessions: dict[str, ReviewerSessionRecord] = {}
+        self.dob_review_audits: list[DobReviewAuditEventRecord] = []
         self.plans: dict[str, StoredPlan] = {
             "plan-1": StoredPlan(
                 plan_id="plan-1",
@@ -153,18 +171,35 @@ class _AuthTx:
         self._st.accounts[account_id] = updated
         return updated
 
-    def delete_account_and_resolve_meetups(self, account_id: str) -> bool:
-        if account_id not in self._st.accounts:
-            return False
-        deleted_at = self.read_clock()
+    def apply_account_dob_and_restriction(
+        self,
+        *,
+        account_id: str,
+        declared_dob: date,
+        age_restricted: bool,
+        age_restricted_at: datetime | None,
+        updated_at: datetime,
+    ) -> AccountRecord:
+        updated = replace(
+            self._st.accounts[account_id],
+            declared_dob=declared_dob,
+            age_restricted=age_restricted,
+            age_restricted_at=age_restricted_at,
+            updated_at=updated_at,
+        )
+        self._st.accounts[account_id] = updated
+        return updated
+
+    def resolve_upcoming_meetups_for_account(self, account_id: str) -> None:
+        resolved_at = self.read_clock()
         for pid, plan in list(self._st.plans.items()):
-            if plan.organizer_id == account_id and not plan.cancelled and plan.starts_at > deleted_at:
+            if plan.organizer_id == account_id and not plan.cancelled and plan.starts_at > resolved_at:
                 self._st.plans[pid] = replace(
                     plan,
                     cancelled=True,
-                    cancelled_at=deleted_at,
+                    cancelled_at=resolved_at,
                     version=plan.version + 1,
-                    updated_at=deleted_at,
+                    updated_at=resolved_at,
                 )
         for rid, req in list(self._st.requests.items()):
             if req.requester_id == account_id and req.status in (
@@ -172,24 +207,30 @@ class _AuthTx:
                 RequestStatus.APPROVED,
             ):
                 plan = self._st.plans.get(req.plan_id)
-                if plan is not None and not plan.cancelled and plan.starts_at > deleted_at:
+                if plan is not None and not plan.cancelled and plan.starts_at > resolved_at:
                     self._st.requests[rid] = replace(
                         req,
                         status=RequestStatus.WITHDRAWN,
-                        withdrawn_at=deleted_at,
-                        updated_at=deleted_at,
+                        withdrawn_at=resolved_at,
+                        updated_at=resolved_at,
                     )
                     self._st.plans[req.plan_id] = replace(
                         plan,
                         version=plan.version + 1,
-                        updated_at=deleted_at,
+                        updated_at=resolved_at,
                     )
+
+    def delete_account_and_resolve_meetups(self, account_id: str) -> bool:
+        if account_id not in self._st.accounts:
+            return False
+        self.resolve_upcoming_meetups_for_account(account_id)
         del self._st.accounts[account_id]
         self._st.backups.pop(account_id, None)
         for sub in [k for k, v in self._st.google_links.items() if v[0] == account_id]:
             del self._st.google_links[sub]
         for sid in [k for k, v in self._st.sessions.items() if v.account_id == account_id]:
             del self._st.sessions[sid]
+        self._st.dob_corrections = [d for d in self._st.dob_corrections if d.account_id != account_id]
         return True
 
     def get_backup_method(self, account_id: str) -> BackupMethodRecord | None:
@@ -221,9 +262,17 @@ class _AuthTx:
         self._st.nonces[nonce] = replace(rec, used_at=used_at)
         return True
 
+    def acquire_otp_binding_lock(self, *, phone_hash: str, purpose: str, account_id: str | None) -> None:
+        return None
+
     def invalidate_otp_challenges(self, *, phone_hash: str, purpose: str, invalidated_at: datetime) -> None:
         for cid, ch in list(self._st.otps.items()):
             if ch.phone_hash == phone_hash and ch.purpose == purpose and ch.used_at is None and ch.invalidated_at is None:
+                self._st.otps[cid] = replace(ch, invalidated_at=invalidated_at)
+
+    def invalidate_other_account_otp_challenges(self, *, account_id: str, purpose: str, keep_phone_hash: str, invalidated_at: datetime) -> None:
+        for cid, ch in list(self._st.otps.items()):
+            if ch.account_id == account_id and ch.purpose == purpose and ch.phone_hash != keep_phone_hash and ch.used_at is None and ch.invalidated_at is None:
                 self._st.otps[cid] = replace(ch, invalidated_at=invalidated_at)
 
     def invalidate_otp_challenge_by_id(self, challenge_id: str, invalidated_at: datetime) -> None:
@@ -231,22 +280,59 @@ class _AuthTx:
         if ch is not None and ch.used_at is None and ch.invalidated_at is None:
             self._st.otps[challenge_id] = replace(ch, invalidated_at=invalidated_at)
 
-    def insert_otp_challenge(self, *, challenge_id: str, account_id: str | None, phone_hash: str, purpose: str, otp_hash: str, expires_at: datetime, nonce: str) -> OtpChallengeRecord:
-        rec = OtpChallengeRecord(challenge_id, account_id, phone_hash, purpose, otp_hash, expires_at, None, None, 0, nonce)
+    def insert_otp_challenge(
+        self,
+        *,
+        challenge_id: str,
+        account_id: str | None,
+        phone_hash: str,
+        purpose: str,
+        otp_hash: str,
+        expires_at: datetime,
+        nonce: str,
+        key_version: int = 1,
+        channel: str = "whatsapp",
+        resend_count: int = 1,
+        last_sent_at: datetime | None = None,
+    ) -> OtpChallengeRecord:
+        sent_at = last_sent_at or self.read_clock()
+        rec = OtpChallengeRecord(
+            challenge_id, account_id, phone_hash, purpose, otp_hash, expires_at,
+            None, None, 0, nonce, key_version, channel, resend_count, sent_at,
+        )
         self._st.otps[challenge_id] = rec
         self._st.otp_order.append(challenge_id)
         return rec
 
-    def find_latest_otp_challenge(self, *, phone_hash: str, purpose: str) -> OtpChallengeRecord | None:
+    def find_latest_otp_challenge(self, *, phone_hash: str, purpose: str, account_id: str | None = None, match_account: bool = False) -> OtpChallengeRecord | None:
         for cid in reversed(self._st.otp_order):
             ch = self._st.otps[cid]
             if ch.phone_hash == phone_hash and ch.purpose == purpose and ch.used_at is None and ch.invalidated_at is None:
+                if match_account and ch.account_id != account_id:
+                    continue
                 return ch
         return None
 
-    def mark_otp_used(self, challenge_id: str, used_at: datetime) -> bool:
+    def find_active_otp_challenge_for_update(self, *, phone_hash: str, purpose: str, account_id: str | None = None, match_account: bool = True) -> OtpChallengeRecord | None:
+        return self.find_latest_otp_challenge(
+            phone_hash=phone_hash, purpose=purpose, account_id=account_id, match_account=match_account
+        )
+
+    def bump_otp_resend(self, *, challenge_id: str, channel: str, sent_at: datetime, expected_resend_count: int) -> OtpChallengeRecord | None:
+        ch = self._st.otps.get(challenge_id)
+        if ch is None or ch.used_at is not None or ch.invalidated_at is not None or ch.resend_count != expected_resend_count:
+            return None
+        updated = replace(ch, resend_count=ch.resend_count + 1, channel=channel, last_sent_at=sent_at)
+        self._st.otps[challenge_id] = updated
+        return updated
+
+    def mark_otp_used(self, challenge_id: str, used_at: datetime, *, max_attempts: int | None = None) -> bool:
         ch = self._st.otps.get(challenge_id)
         if ch is None or ch.used_at is not None or ch.invalidated_at is not None:
+            return False
+        if used_at >= ch.expires_at:
+            return False
+        if max_attempts is not None and ch.attempt_count >= max_attempts:
             return False
         self._st.otps[challenge_id] = replace(ch, used_at=used_at)
         return True
@@ -256,6 +342,19 @@ class _AuthTx:
         updated = replace(ch, attempt_count=ch.attempt_count + 1)
         self._st.otps[challenge_id] = updated
         return updated.attempt_count
+
+    def insert_otp_dispatch(self, *, dispatch_id: str, challenge_id: str, channel: str, send_seq: int, status: str, created_at: datetime) -> OtpDispatchRecord:
+        rec = OtpDispatchRecord(dispatch_id, challenge_id, channel, send_seq, status, None, None, created_at, created_at)
+        self._st.otp_dispatches[dispatch_id] = rec
+        return rec
+
+    def update_otp_dispatch_status(self, *, dispatch_id: str, status: str, provider_ref: str | None, error_code: str | None, updated_at: datetime) -> None:
+        rec = self._st.otp_dispatches.get(dispatch_id)
+        if rec is not None:
+            self._st.otp_dispatches[dispatch_id] = replace(rec, status=status, provider_ref=provider_ref, error_code=error_code, updated_at=updated_at)
+
+    def has_sent_or_ambiguous_dispatch(self, challenge_id: str) -> bool:
+        return any(d.challenge_id == challenge_id and d.status in ("sent", "ambiguous") for d in self._st.otp_dispatches.values())
 
     def insert_recovery_code_set(self, *, set_id: str, account_id: str, created_at: datetime) -> RecoveryCodeSetRecord:
         rec = RecoveryCodeSetRecord(set_id, account_id, False, None)
@@ -378,10 +477,102 @@ class _AuthTx:
         self._st.rate_limits[(phone_hash, window_start)] = (d, a)
         return a
 
+    def increment_abuse_counter(self, *, scope_kind: str, scope_key_hash: str, window_start: datetime, kind: str) -> int:
+        d, a = self._st.abuse_limits.get((scope_kind, scope_key_hash, window_start), (0, 0))
+        if kind == "dispatch":
+            d += 1
+            self._st.abuse_limits[(scope_kind, scope_key_hash, window_start)] = (d, a)
+            return d
+        a += 1
+        self._st.abuse_limits[(scope_kind, scope_key_hash, window_start)] = (d, a)
+        return a
+
     def insert_dob_correction_request(self, *, request_id: str, account_id: str, requested_dob: date, reason: str, created_at: datetime) -> DobCorrectionRequestRecord:
         rec = DobCorrectionRequestRecord(request_id, account_id, requested_dob, reason, "pending", created_at)
         self._st.dob_corrections.append(rec)
         return rec
+
+    def find_latest_dob_correction_request(self, account_id: str) -> DobCorrectionRequestRecord | None:
+        matches = [d for d in self._st.dob_corrections if d.account_id == account_id]
+        return sorted(matches, key=lambda d: d.created_at, reverse=True)[0] if matches else None
+
+    def find_dob_correction_request(self, request_id: str) -> DobCorrectionRequestRecord | None:
+        return next((d for d in self._st.dob_corrections if d.request_id == request_id), None)
+
+    def find_dob_correction_request_for_update(self, request_id: str) -> DobCorrectionRequestRecord | None:
+        return self.find_dob_correction_request(request_id)
+
+    def list_dob_correction_requests(self, *, status: str | None = None, limit: int = 50) -> tuple[DobCorrectionRequestRecord, ...]:
+        items = [d for d in self._st.dob_corrections if status is None or d.status == status]
+        items.sort(key=lambda d: d.created_at)
+        return tuple(items[:limit])
+
+    def decide_dob_correction_request(self, *, request_id: str, status: str, reviewed_by: str, reviewed_at: datetime, outcome_reason: str | None, reviewer_note: str | None, previous_dob: date) -> DobCorrectionRequestRecord | None:
+        for i, d in enumerate(self._st.dob_corrections):
+            if d.request_id == request_id and d.status == "pending":
+                updated = replace(
+                    d,
+                    status=status,
+                    reviewed_by=reviewed_by,
+                    reviewed_at=reviewed_at,
+                    outcome_reason=outcome_reason,
+                    reviewer_note=reviewer_note,
+                    previous_dob=previous_dob,
+                )
+                self._st.dob_corrections[i] = updated
+                return updated
+        return None
+
+    def purge_closed_dob_review_notes(self, *, cutoff: datetime) -> int:
+        count = 0
+        for i, d in enumerate(self._st.dob_corrections):
+            if d.status != "pending" and d.reviewed_at is not None and d.reviewed_at < cutoff:
+                self._st.dob_corrections[i] = replace(d, reviewer_note=None, reason="[redacted after retention window]")
+                count += 1
+        return count
+
+    def insert_reviewer_account(self, *, reviewer_id: str, reviewer_label: str, created_at: datetime) -> ReviewerAccountRecord:
+        rec = ReviewerAccountRecord(reviewer_id, reviewer_label, True, created_at, None)
+        self._st.reviewer_accounts[reviewer_id] = rec
+        return rec
+
+    def find_reviewer_account(self, reviewer_id: str) -> ReviewerAccountRecord | None:
+        return self._st.reviewer_accounts.get(reviewer_id)
+
+    def revoke_reviewer_account(self, reviewer_id: str, revoked_at: datetime) -> bool:
+        rec = self._st.reviewer_accounts.get(reviewer_id)
+        if rec is None or not rec.active:
+            return False
+        self._st.reviewer_accounts[reviewer_id] = replace(rec, active=False, revoked_at=revoked_at)
+        for sid, sess in list(self._st.reviewer_sessions.items()):
+            if sess.reviewer_id == reviewer_id and sess.revoked_at is None:
+                self._st.reviewer_sessions[sid] = replace(sess, revoked_at=revoked_at)
+        return True
+
+    def insert_reviewer_session(self, *, session_id: str, reviewer_id: str, token_hash: str, created_at: datetime, expires_at: datetime) -> ReviewerSessionRecord:
+        rec = ReviewerSessionRecord(session_id, reviewer_id, token_hash, created_at, expires_at, None)
+        self._st.reviewer_sessions[session_id] = rec
+        return rec
+
+    def find_reviewer_session_by_token_hash(self, token_hash: str) -> ReviewerSessionRecord | None:
+        return next((s for s in self._st.reviewer_sessions.values() if s.token_hash == token_hash), None)
+
+    def revoke_reviewer_session(self, session_id: str, revoked_at: datetime) -> bool:
+        s = self._st.reviewer_sessions.get(session_id)
+        if s is None or s.revoked_at is not None:
+            return False
+        self._st.reviewer_sessions[session_id] = replace(s, revoked_at=revoked_at)
+        return True
+
+    def insert_dob_review_audit_event(self, *, event_id: str, request_id: str | None, reviewer_id: str, action: str, occurred_at: datetime) -> DobReviewAuditEventRecord:
+        ev = DobReviewAuditEventRecord(event_id, request_id, reviewer_id, action, occurred_at)
+        self._st.dob_review_audits.append(ev)
+        return ev
+
+    def list_dob_review_audit_events(self, *, request_id: str | None = None, limit: int = 100) -> tuple[DobReviewAuditEventRecord, ...]:
+        items = [e for e in self._st.dob_review_audits if request_id is None or e.request_id == request_id]
+        items.sort(key=lambda e: e.occurred_at, reverse=True)
+        return tuple(items[:limit])
 
 
 class _AuthUoW:
@@ -398,7 +589,8 @@ class _MeetupTx:
         self._st = st
 
     def lock_active_account(self, account_id: str) -> bool:
-        return account_id in self._st.accounts
+        acc = self._st.accounts.get(account_id)
+        return acc is not None and not acc.age_restricted
 
     def lock_plan(self, plan_id: str) -> StoredPlan | None:
         return self._st.plans.get(plan_id)
@@ -428,7 +620,14 @@ class _MeetupTx:
 
     def advance_plan(self, *, plan_id: str, updated_at: datetime, new_capacity: int | None = None, cancelled_at: datetime | None = None) -> StoredPlan:
         p = self._st.plans[plan_id]
-        updated = replace(p, capacity=new_capacity if new_capacity is not None else p.capacity, version=p.version + 1, updated_at=updated_at)
+        updated = replace(
+            p,
+            capacity=new_capacity if new_capacity is not None else p.capacity,
+            cancelled=True if cancelled_at is not None else p.cancelled,
+            cancelled_at=cancelled_at if cancelled_at is not None else p.cancelled_at,
+            version=p.version + 1,
+            updated_at=updated_at,
+        )
         self._st.plans[plan_id] = updated
         return updated
 
@@ -545,7 +744,7 @@ def test_fail_closed_defaults_when_auth_or_providers_unconfigured() -> None:
 
     st = _MemStore()
     fail_svc = AuthService(_AuthUoW(st), secret_pepper=TEST_PEPPER)
-    assert isinstance(fail_svc._sms, FailClosedSmsProvider)
+    assert isinstance(fail_svc._otp, FailClosedOtpProvider)
     assert isinstance(fail_svc._google, FailClosedGoogleTokenVerifier)
     policy_res = fail_svc.start_onboarding(
         display_name="A", declared_dob=date(1998, 1, 1), adult_declaration_accepted=True
@@ -763,13 +962,18 @@ def test_otp_expiry_replay_purpose_mismatch_and_non_resetting_rate_limit() -> No
         assert exhausted.status_code == 400
         assert exhausted.json()["code"] == "otp_exhausted"
 
-        # Resend invalidates old OTP and counts toward dispatch rate limit (max 3/hr)
-        assert client.post("/auth/v1/onboarding/phone/request-otp", json={"phone_e164": phone}, headers=h).status_code == 200
+        # Exhausted challenge triggers a fresh active challenge on next request; resend keeps same live code
+        r_second = client.post("/auth/v1/onboarding/phone/request-otp", json={"phone_e164": phone}, headers=h)
+        assert r_second.status_code == 200
         second_otp = sms.last(phone)
+        assert second_otp != first_otp
         assert client.post("/auth/v1/onboarding/phone/verify-otp", json={"phone_e164": phone, "otp_code": first_otp}, headers=h).status_code == 400
-        # 3rd dispatch
-        assert client.post("/auth/v1/onboarding/phone/request-otp", json={"phone_e164": phone}, headers=h).status_code == 200
+        # 3rd dispatch on same unexpired challenge preserves exact same code
+        r_third = client.post("/auth/v1/onboarding/phone/request-otp", json={"phone_e164": phone}, headers=h)
+        assert r_third.status_code == 200
+        assert r_third.json()["challenge_id"] == r_second.json()["challenge_id"]
         third_otp = sms.last(phone)
+        assert third_otp == second_otp
         # 4th dispatch in same window hits rate limit
         r_limit = client.post("/auth/v1/onboarding/phone/request-otp", json={"phone_e164": phone}, headers=h)
         assert r_limit.status_code == 429
@@ -1178,20 +1382,20 @@ def test_conditional_phone_update_and_acknowledge_conflict_rejection() -> None:
     svc.request_onboarding_phone_otp(
         account_id=start.account_id, session_scope="onboarding", phone_e164=phone_b
     )
-    res_a = svc.verify_onboarding_phone_otp(
-        account_id=start.account_id,
-        session_scope="onboarding",
-        phone_e164=phone_a,
-        otp_code=sms.last(phone_a),
-    )
-    assert res_a.outcome is AuthOutcome.APPLIED
-
-    # Second concurrent/later phone verification MUST fail with PHONE_ALREADY_VERIFIED
     res_b = svc.verify_onboarding_phone_otp(
         account_id=start.account_id,
         session_scope="onboarding",
         phone_e164=phone_b,
         otp_code=sms.last(phone_b),
     )
-    assert res_b.outcome is AuthOutcome.REJECTED
-    assert res_b.reason is AuthReason.PHONE_ALREADY_VERIFIED
+    assert res_b.outcome is AuthOutcome.APPLIED
+
+    # Second/older phone verification after verified phone MUST fail with PHONE_ALREADY_VERIFIED
+    res_a = svc.verify_onboarding_phone_otp(
+        account_id=start.account_id,
+        session_scope="onboarding",
+        phone_e164=phone_a,
+        otp_code=sms.last(phone_a),
+    )
+    assert res_a.outcome is AuthOutcome.REJECTED
+    assert res_a.reason is AuthReason.PHONE_ALREADY_VERIFIED

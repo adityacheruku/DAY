@@ -178,7 +178,7 @@ class _PostgresMeetupTransaction(MeetupTransaction):
         if not has_accounts or has_accounts[0] is None:
             return False
         row = self._conn.execute(
-            "SELECT account_id FROM accounts WHERE account_id = %s::uuid FOR SHARE",
+            "SELECT account_id FROM accounts WHERE account_id = %s::uuid AND age_restricted = false FOR SHARE",
             (account_id,),
         ).fetchone()
         return row is not None

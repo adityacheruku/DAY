@@ -1,8 +1,7 @@
 openapi: 3.1.0
 info:
   title: Day Auth & Onboarding API
-  description: Account onboarding, mobile OTP verification, backup sign-in methods,
-    and restricted lost-phone recovery for Day.
+  description: Account onboarding, mobile OTP verification, backup sign-in methods, and restricted lost-phone recovery for Day.
   version: 0.1.0
 paths:
   /auth/v1/onboarding/start:
@@ -738,6 +737,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
         '503':
           description: Service Unavailable
           content:
@@ -1006,6 +1011,10 @@ components:
         access_eligible:
           type: boolean
           title: Access Eligible
+        latest_dob_correction:
+          anyOf:
+          - $ref: '#/components/schemas/DobCorrectionStatusPayload'
+          - type: 'null'
       additionalProperties: false
       type: object
       required:
@@ -1112,6 +1121,39 @@ components:
       - request_id
       - status
       title: DobCorrectionResponse
+    DobCorrectionStatusPayload:
+      properties:
+        request_id:
+          type: string
+          title: Request Id
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+          title: Status
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        reviewed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Reviewed At
+        outcome_message:
+          type: string
+          title: Outcome Message
+      additionalProperties: false
+      type: object
+      required:
+      - request_id
+      - status
+      - created_at
+      - outcome_message
+      title: DobCorrectionStatusPayload
     ErrorEnvelope:
       properties:
         code:
@@ -1232,6 +1274,13 @@ components:
         otp_length:
           type: integer
           title: Otp Length
+        channel:
+          type: string
+          enum:
+          - whatsapp
+          - sms
+          title: Channel
+          default: whatsapp
       additionalProperties: false
       type: object
       required:
@@ -1246,6 +1295,20 @@ components:
           maxLength: 20
           minLength: 6
           title: Phone E164
+        channel:
+          anyOf:
+          - type: string
+            enum:
+            - whatsapp
+            - sms
+          - type: 'null'
+          title: Channel
+        device_fingerprint:
+          anyOf:
+          - type: string
+            maxLength: 256
+          - type: 'null'
+          title: Device Fingerprint
       additionalProperties: false
       type: object
       required:
@@ -1276,6 +1339,20 @@ components:
           maxLength: 20
           minLength: 6
           title: New Phone E164
+        channel:
+          anyOf:
+          - type: string
+            enum:
+            - whatsapp
+            - sms
+          - type: 'null'
+          title: Channel
+        device_fingerprint:
+          anyOf:
+          - type: string
+            maxLength: 256
+          - type: 'null'
+          title: Device Fingerprint
       additionalProperties: false
       type: object
       required:

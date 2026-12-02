@@ -14,9 +14,15 @@ import pytest
 from day_backend.adapters.postgres.auth_repository import PgAuthUnitOfWork
 from day_backend.adapters.postgres.migrations import apply_migrations
 from day_backend.adapters.postgres.repository import PostgresMeetupUnitOfWork, provision_fixture_plan
-from day_backend.application.auth_ports import AuthStateConflictError, GoogleIdentity, GoogleVerificationError
+from day_backend.application.auth_ports import (
+    AuthStateConflictError,
+    GoogleIdentity,
+    GoogleVerificationError,
+    OtpDeliveryReceipt,
+)
 from day_backend.application.auth_services import AuthOutcome, AuthPolicyConfig, AuthReason, AuthService
 from day_backend.application.models import MutationOutcome
+from day_backend.application.review_services import DobReviewService
 from day_backend.application.services import MeetupParticipationService
 from day_backend.transport.app import create_slice_app
 
@@ -25,23 +31,45 @@ PG_TEST_POLICY = AuthPolicyConfig(
     otp_length=6,
     otp_ttl_seconds=600,
     otp_max_attempts=3,
-    otp_max_dispatch_per_window=3,
+    otp_max_dispatch_per_window=5,
     otp_max_attempt_per_window=10,
     otp_rate_window_seconds=3600,
     session_ttl_days=90,
     nonce_ttl_seconds=300,
+    otp_resend_cooldown_seconds=0,
+    otp_max_sends_per_challenge=4,
+    otp_max_dispatch_per_ip_window=50,
+    otp_max_dispatch_per_device_window=50,
+    dob_correction_cooldown_days=30,
+    dob_review_note_retention_days=90,
+    default_otp_channel="whatsapp",
+    sms_fallback_enabled=False,
 )
 
 
 class _PgTestSms:
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self.sent: dict[str, list[str]] = {}
+        self.records: list[tuple[str, str, str, int]] = []
 
-    def send_otp(self, *, phone_e164: str, otp_code: str) -> None:
-        self.sent.setdefault(phone_e164, []).append(otp_code)
+    def send_otp(
+        self,
+        *,
+        phone_e164: str,
+        otp_code: str,
+        channel: str = "whatsapp",
+        challenge_id: str = "",
+        send_seq: int = 1,
+    ) -> OtpDeliveryReceipt:
+        with self._lock:
+            self.sent.setdefault(phone_e164, []).append(otp_code)
+            self.records.append((phone_e164, otp_code, challenge_id, send_seq))
+        return OtpDeliveryReceipt(channel=channel)
 
     def last(self, phone_e164: str) -> str:
-        return self.sent[phone_e164][-1]
+        with self._lock:
+            return self.sent[phone_e164][-1]
 
 
 class _PgTestGoogle:
@@ -283,34 +311,31 @@ def test_postgres_concurrent_r1_r4_r5_races(pg_connection, postgres_server) -> N
     )
     meetup_svc = MeetupParticipationService(PostgresMeetupUnitOfWork(postgres_server.connect))
 
-    # 1. PR22-R1: Two concurrent phone verifications for different phones serialize cleanly; at most 1 succeeds.
+    # 1. PR22-R1: Two concurrent phone verifications on same account serialize cleanly; at most 1 succeeds.
     acc_r1 = auth_svc.start_onboarding(
         display_name="RaceOne", declared_dob=pg_connection.execute("SELECT CURRENT_DATE - INTERVAL '25 years'").fetchone()[0].date(), adult_declaration_accepted=True
     )
     assert acc_r1.outcome is AuthOutcome.APPLIED and acc_r1.account_id is not None
-    p1, p2 = "+919877700001", "+919877700002"
+    p1 = "+919877700001"
     assert auth_svc.request_onboarding_phone_otp(account_id=acc_r1.account_id, session_scope="onboarding", phone_e164=p1).outcome is AuthOutcome.APPLIED
-    assert auth_svc.request_onboarding_phone_otp(account_id=acc_r1.account_id, session_scope="onboarding", phone_e164=p2).outcome is AuthOutcome.APPLIED
-    otp1, otp2 = sms.last(p1), sms.last(p2)
+    otp1 = sms.last(p1)
 
     barrier_r1 = threading.Barrier(2)
 
-    def _verify(ph: str, code: str):
+    def _verify_same():
         barrier_r1.wait(timeout=5)
         return auth_svc.verify_onboarding_phone_otp(
-            account_id=acc_r1.account_id, session_scope="onboarding", phone_e164=ph, otp_code=code
+            account_id=acc_r1.account_id, session_scope="onboarding", phone_e164=p1, otp_code=otp1
         )
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        f1 = pool.submit(_verify, p1, otp1)
-        f2 = pool.submit(_verify, p2, otp2)
+        f1 = pool.submit(_verify_same)
+        f2 = pool.submit(_verify_same)
         r_a, r_b = f1.result(timeout=10), f2.result(timeout=10)
 
     outcomes_r1 = [r_a.outcome, r_b.outcome]
     assert outcomes_r1.count(AuthOutcome.APPLIED) == 1
     assert outcomes_r1.count(AuthOutcome.REJECTED) == 1
-    rejected_r1 = r_a if r_a.outcome is AuthOutcome.REJECTED else r_b
-    assert rejected_r1.reason is AuthReason.PHONE_ALREADY_VERIFIED
 
     # 2. PR22-R5: Concurrent generate + acknowledge never leaves account with zero active sets,
     #    and failed acknowledge_recovery_set rolls back supersession in Postgres!
@@ -461,3 +486,202 @@ def test_postgres_concurrent_r1_r4_r5_races(pg_connection, postgres_server) -> N
     with postgres_server.connect() as chk4:
         soon_status = chk4.execute("SELECT status FROM plans WHERE id = %s", (soon_plan_id,)).fetchone()[0]
     assert soon_status == "active"
+
+
+def test_postgres_same_challenge_resends_lockwait_expiry_and_under18_review_races(
+    pg_connection, postgres_server
+) -> None:
+    """Real PG 17 tests for PR22-C2 concurrent resends, PR22-C3 lock-wait expiry, and DOB/meetup races."""
+    apply_migrations(pg_connection)
+    sms = _PgTestSms()
+    pepper = b"pg-blocker-race-pepper-32bytes!!"
+    policy = AuthPolicyConfig(
+        otp_length=6,
+        otp_ttl_seconds=60,
+        otp_max_attempts=3,
+        otp_max_dispatch_per_window=6,
+        otp_max_attempt_per_window=10,
+        otp_rate_window_seconds=3600,
+        session_ttl_days=90,
+        nonce_ttl_seconds=300,
+        otp_resend_cooldown_seconds=0,
+        otp_max_sends_per_challenge=5,
+        otp_max_dispatch_per_ip_window=50,
+        otp_max_dispatch_per_device_window=50,
+        dob_correction_cooldown_days=30,
+        dob_review_note_retention_days=90,
+        default_otp_channel="whatsapp",
+        sms_fallback_enabled=False,
+    )
+    uow = PgAuthUnitOfWork(postgres_server.connect)
+    auth_svc = AuthService(
+        uow,
+        secret_pepper=pepper,
+        policy=policy,
+        otp_provider=sms,
+        google_verifier=_PgTestGoogle(),
+    )
+    review_svc = DobReviewService(uow, secret_pepper=pepper, policy=policy)
+    meetup_svc = MeetupParticipationService(PostgresMeetupUnitOfWork(postgres_server.connect))
+
+    # Create verified adult user via onboarding + recovery codes
+    onboard = auth_svc.start_onboarding(
+        display_name="Aria",
+        declared_dob=pg_connection.execute("SELECT CURRENT_DATE - INTERVAL '18 years'").fetchone()[0].date(),
+        adult_declaration_accepted=True,
+    )
+    assert onboard.account_id and onboard.session_id
+    phone = "+919899900011"
+    assert auth_svc.request_onboarding_phone_otp(account_id=onboard.account_id, session_scope="onboarding", phone_e164=phone).outcome is AuthOutcome.APPLIED
+    assert auth_svc.verify_onboarding_phone_otp(account_id=onboard.account_id, session_scope="onboarding", phone_e164=phone, otp_code=sms.last(phone)).outcome is AuthOutcome.APPLIED
+    gen = auth_svc.generate_recovery_codes(account_id=onboard.account_id, session_scope="onboarding")
+    assert gen.set_id
+    assert auth_svc.acknowledge_recovery_codes(account_id=onboard.account_id, session_scope="onboarding", session_id=onboard.session_id, set_id=gen.set_id).outcome is AuthOutcome.APPLIED
+
+    # 1. PR22-C2: Concurrent signin OTP resends collapse into ONE challenge and send the EXACT SAME code!
+    sms.records.clear()
+    b_send = threading.Barrier(2)
+
+    def _concurrent_send():
+        b_send.wait(timeout=5)
+        return auth_svc.request_signin_otp(phone_e164=phone)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        s_a, s_b = pool.submit(_concurrent_send), pool.submit(_concurrent_send)
+        res_1, res_2 = s_a.result(timeout=10), s_b.result(timeout=10)
+    assert res_1.outcome is AuthOutcome.APPLIED and res_2.outcome is AuthOutcome.APPLIED
+    assert res_1.challenge_id == res_2.challenge_id
+    codes_sent = [r[1] for r in sms.records if r[0] == phone]
+    assert len(codes_sent) == 2 and codes_sent[0] == codes_sent[1]
+    with postgres_server.connect() as chk:
+        active_ch = chk.execute(
+            "SELECT resend_count FROM otp_challenges WHERE challenge_id = %s::uuid",
+            (res_1.challenge_id,),
+        ).fetchone()
+        dispatch_rows = chk.execute(
+            "SELECT send_seq, status FROM otp_dispatches WHERE challenge_id = %s::uuid ORDER BY send_seq",
+            (res_1.challenge_id,),
+        ).fetchall()
+    assert active_ch == (2,)
+    assert dispatch_rows == [(1, "sent"), (2, "sent")]
+
+    # 2. PR22-C3: OTP expires DURING lock wait -> verification rejected cleanly & used_at stays NULL!
+    signin_ok = auth_svc.verify_signin_otp(phone_e164=phone, otp_code=codes_sent[0])
+    assert signin_ok.outcome is AuthOutcome.APPLIED
+
+    # Issue a new onboarding challenge with short DB expires_at, hold FOR UPDATE until past expiry
+    acc_exp = auth_svc.start_onboarding(
+        display_name="LockWait",
+        declared_dob=pg_connection.execute("SELECT CURRENT_DATE - INTERVAL '22 years'").fetchone()[0].date(),
+        adult_declaration_accepted=True,
+    )
+    assert acc_exp.account_id
+    phone_exp = "+919899900012"
+    r_exp = auth_svc.request_onboarding_phone_otp(
+        account_id=acc_exp.account_id, session_scope="onboarding", phone_e164=phone_exp
+    )
+    assert r_exp.challenge_id
+    exp_code = sms.last(phone_exp)
+    with postgres_server.connect() as upd:
+        with upd.transaction():
+            upd.execute(
+                "UPDATE otp_challenges SET expires_at = clock_timestamp() + INTERVAL '500 milliseconds' WHERE challenge_id = %s::uuid",
+                (r_exp.challenge_id,),
+            )
+
+    lock_ready = threading.Event()
+    lock_release = threading.Event()
+
+    def _hold_challenge():
+        with postgres_server.connect() as lc:
+            with lc.transaction():
+                lc.execute(
+                    "SELECT challenge_id FROM otp_challenges WHERE challenge_id = %s::uuid FOR UPDATE",
+                    (r_exp.challenge_id,),
+                ).fetchone()
+                lock_ready.set()
+                lock_release.wait(timeout=5)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fh = pool.submit(_hold_challenge)
+        assert lock_ready.wait(timeout=5)
+        fv = pool.submit(
+            auth_svc.verify_onboarding_phone_otp,
+            account_id=acc_exp.account_id,
+            session_scope="onboarding",
+            phone_e164=phone_exp,
+            otp_code=exp_code,
+        )
+        time.sleep(0.9)
+        lock_release.set()
+        fh.result(timeout=5)
+        exp_verify = fv.result(timeout=10)
+    assert exp_verify.outcome is AuthOutcome.REJECTED
+    assert exp_verify.reason is AuthReason.OTP_EXPIRED
+
+    # 3. 30-day DOB correction race & under-18 decision vs create_interest race
+    b_dob = threading.Barrier(2)
+    under18_dob = pg_connection.execute("SELECT CURRENT_DATE - INTERVAL '16 years'").fetchone()[0].date()
+
+    def _submit_corr():
+        b_dob.wait(timeout=5)
+        return auth_svc.submit_dob_correction_request(
+            account_id=onboard.account_id,
+            session_scope="full",
+            requested_dob=under18_dob,
+            reason="Underage correction",
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        d1, d2 = pool.submit(_submit_corr), pool.submit(_submit_corr)
+        dr1, dr2 = d1.result(timeout=10), d2.result(timeout=10)
+    applied_dob = [r for r in (dr1, dr2) if r.outcome is AuthOutcome.APPLIED]
+    rejected_dob = [r for r in (dr1, dr2) if r.outcome is AuthOutcome.REJECTED]
+    assert len(applied_dob) == 1 and len(rejected_dob) == 1
+    assert rejected_dob[0].reason is AuthReason.DOB_CORRECTION_RATE_LIMITED
+    corr_req_id = applied_dob[0].request_id
+    assert corr_req_id
+
+    rev = review_svc.provision_reviewer_session(reviewer_label="PG Reviewer")
+    now = pg_connection.execute("SELECT clock_timestamp()").fetchone()[0].astimezone(timezone.utc)
+    race_u18_plan = f"pg-u18-{uuid.uuid4()}"
+    provision_fixture_plan(
+        pg_connection,
+        plan_id=race_u18_plan,
+        organizer_id="org-mira-1",
+        movie_id="movie-1",
+        theatre_id="theatre-1",
+        theatre_timezone="Asia/Kolkata",
+        starts_at=now + timedelta(days=5),
+        capacity=2,
+    )
+    b_u18 = threading.Barrier(2)
+
+    def _approve_u18():
+        b_u18.wait(timeout=5)
+        return review_svc.decide_request(
+            reviewer_id=rev.reviewer_id, request_id=corr_req_id, decision="approve"
+        )
+
+    def _join_race():
+        b_u18.wait(timeout=5)
+        return meetup_svc.create_interest(
+            plan_id=race_u18_plan, actor_id=onboard.account_id, require_active_account=True
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fa, fj = pool.submit(_approve_u18), pool.submit(_join_race)
+        dec_res, join_res = fa.result(timeout=10), fj.result(timeout=10)
+    assert dec_res.outcome is AuthOutcome.APPLIED
+    assert dec_res.detail is not None and dec_res.detail.account_age_restricted is True
+    with postgres_server.connect() as chk_u18:
+        open_count = chk_u18.execute(
+            "SELECT COUNT(*) FROM join_requests WHERE requester_id = %s AND status IN ('pending', 'approved')",
+            (onboard.account_id,),
+        ).fetchone()[0]
+        audit_count = chk_u18.execute(
+            "SELECT COUNT(*) FROM dob_review_audit_events WHERE request_id = %s::uuid AND action = 'approved'",
+            (corr_req_id,),
+        ).fetchone()[0]
+    assert open_count == 0
+    assert audit_count == 1

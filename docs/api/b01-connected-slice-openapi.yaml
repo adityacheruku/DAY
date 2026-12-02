@@ -858,7 +858,9 @@ components:
           type: string
           title: Organizer Name
         organizer_age:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Organizer Age
         version:
           type: integer
@@ -937,7 +939,9 @@ components:
           type: string
           title: Requester Name
         requester_age:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Requester Age
         status:
           type: string

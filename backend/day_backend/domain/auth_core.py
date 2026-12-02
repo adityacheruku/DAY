@@ -6,6 +6,7 @@ Zero framework, transport, or storage imports. Uses Python stdlib crypto primiti
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from enum import Enum
@@ -90,11 +91,21 @@ def evaluate_age_declaration(
     return AgeEvaluation(kind=AgeKind.ACCEPTED, reason=AgeReason.ACCEPTED, calculated_age=age)
 
 
+def _encode_length_prefixed(*parts: str) -> bytes:
+    """Encode variable-length strings unambiguously using 4-byte big-endian length prefixes."""
+    chunks: list[bytes] = []
+    for part in parts:
+        raw = part.encode("utf-8")
+        chunks.append(len(raw).to_bytes(4, "big"))
+        chunks.append(raw)
+    return b"".join(chunks)
+
+
 def hmac_digest(pepper: bytes, *parts: str) -> str:
-    """Compute keyed HMAC-SHA256 hex digest using standard library HMAC."""
+    """Compute keyed HMAC-SHA256 hex digest using standard library HMAC with length-prefixed framing."""
     if len(pepper) < 16:
         raise ValueError("Secret pepper must be at least 16 bytes.")
-    payload = "\x1f".join(parts).encode("utf-8")
+    payload = _encode_length_prefixed(*parts)
     return hmac.new(pepper, payload, hashlib.sha256).hexdigest()
 
 
@@ -104,8 +115,17 @@ def hash_phone_e164(phone_e164: str, pepper: bytes) -> str:
     return hmac_digest(pepper, "phone", normalized)
 
 
-def hash_otp(otp: str, nonce: str, pepper: bytes) -> str:
-    """Keyed HMAC-SHA256 digest for a single-use OTP challenge."""
+def hash_otp(
+    otp: str,
+    nonce: str,
+    pepper: bytes,
+    *,
+    challenge_id: str = "",
+    key_version: int = 1,
+) -> str:
+    """Keyed HMAC-SHA256 digest for a single-use OTP challenge (never stores plaintext)."""
+    if challenge_id:
+        return hmac_digest(pepper, "otp-v2", f"v{key_version}", challenge_id, nonce, otp)
     return hmac_digest(pepper, "otp", nonce, otp)
 
 
@@ -123,6 +143,51 @@ def hash_recovery_code(raw_code: str, pepper: bytes) -> str:
     """Keyed HMAC-SHA256 digest for normalized recovery codes."""
     normalized = normalize_recovery_code(raw_code)
     return hmac_digest(pepper, "recovery_code", normalized)
+
+
+def derive_otp_code(
+    *,
+    key: bytes,
+    key_version: int,
+    challenge_id: str,
+    nonce: str,
+    phone_hash: str,
+    purpose: str,
+    account_id: str | None,
+    otp_length: int,
+) -> str:
+    """Derive a uniformly distributed numeric OTP without modulo bias or plaintext persistence.
+
+    Uses HMAC-SHA256 over a domain-separated, length-prefixed encoding of challenge identity
+    and binding, plus rejection sampling over 64-bit unsigned blocks so every d-digit output in
+    [0, 10**otp_length) is exact-uniform.
+    """
+    if len(key) < 16:
+        raise ValueError("OTP derivation key must be at least 16 bytes.")
+    if key_version < 1:
+        raise ValueError("key_version must be >= 1.")
+    if otp_length < 4 or otp_length > 10:
+        raise ValueError("otp_length must be between 4 and 10.")
+
+    binding = _encode_length_prefixed(
+        "day-otp-derive-v1",
+        f"v{key_version}",
+        challenge_id,
+        nonce,
+        phone_hash,
+        purpose,
+        account_id or "",
+    )
+    modulus = 10 ** otp_length
+    # Largest multiple of modulus <= 2^64 for rejection sampling without modulo bias.
+    limit = (18_446_744_073_709_551_616 // modulus) * modulus
+    counter = 0
+    while True:
+        digest = hmac.new(key, binding + counter.to_bytes(4, "big"), hashlib.sha256).digest()
+        candidate = int.from_bytes(digest[:8], "big")
+        if candidate < limit:
+            return f"{candidate % modulus:0{otp_length}d}"
+        counter += 1
 
 
 def generate_otp_code(*, otp_length: int) -> str:
@@ -159,6 +224,7 @@ def otp_expires_at(created_at: datetime, *, ttl_seconds: int) -> datetime:
 
 class OtpVerifyReason(Enum):
     EXPIRED = "expired"
+    KEY_RETIRED = "key_retired"
     INVALIDATED = "invalidated"
     USED = "used"
     EXHAUSTED = "exhausted"
@@ -190,6 +256,8 @@ class StoredOtpChallenge(NamedTuple):
     used_at: datetime | None
     attempt_count: int
     nonce: str
+    challenge_id: str = ""
+    key_version: int = 1
 
 
 def verify_otp(
@@ -203,6 +271,7 @@ def verify_otp(
     otp_length: int,
     max_attempts: int,
     expected_account_id: str | None = None,
+    allowed_key_versions: Collection[int] | None = None,
 ) -> OtpVerification:
     """Evaluate a candidate OTP purely against stored challenge state."""
     if challenge.phone_hash != phone_hash:
@@ -215,6 +284,11 @@ def verify_otp(
         return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.INVALIDATED)
     if challenge.used_at is not None:
         return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.USED)
+    if (
+        allowed_key_versions is not None
+        and challenge.key_version not in allowed_key_versions
+    ):
+        return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.KEY_RETIRED)
     if evaluated_at.astimezone(timezone.utc) > challenge.expires_at.astimezone(timezone.utc):
         return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.EXPIRED)
     if challenge.attempt_count >= max_attempts:
@@ -224,7 +298,13 @@ def verify_otp(
     if len(cleaned) != otp_length or not cleaned.isdigit():
         return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.WRONG_CODE)
 
-    expected_hash = hash_otp(cleaned, challenge.nonce, pepper)
+    expected_hash = hash_otp(
+        cleaned,
+        challenge.nonce,
+        pepper,
+        challenge_id=challenge.challenge_id,
+        key_version=challenge.key_version,
+    )
     if not hmac.compare_digest(expected_hash, challenge.otp_hash):
         return OtpVerification(kind=OtpVerifyKind.REJECTED, reason=OtpVerifyReason.WRONG_CODE)
 

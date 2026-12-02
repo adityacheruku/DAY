@@ -18,6 +18,7 @@ class VerificationState(Enum):
     ELIGIBLE = "eligible"
     PHONE_UNVERIFIED = "phone_unverified"
     AGE_DECLARATION_REQUIRED = "age_declaration_required"
+    AGE_RESTRICTED = "age_restricted"
     UNCERTAIN_PENDING_APPEAL = "uncertain_pending_appeal"
     BACKUP_REQUIRED = "backup_required"
     NEW_DEVICE_BACKUP_REQUIRED = "new_device_backup_required"
@@ -109,6 +110,7 @@ class SessionAccessBoundary:
             VerificationStatus.ELIGIBLE: VerificationState.ELIGIBLE,
             VerificationStatus.PHONE_UNVERIFIED: VerificationState.PHONE_UNVERIFIED,
             VerificationStatus.AGE_DECLARATION_REQUIRED: VerificationState.AGE_DECLARATION_REQUIRED,
+            VerificationStatus.AGE_RESTRICTED: VerificationState.AGE_RESTRICTED,
             VerificationStatus.BACKUP_REQUIRED: VerificationState.BACKUP_REQUIRED,
             VerificationStatus.NEW_DEVICE_BACKUP_REQUIRED: VerificationState.NEW_DEVICE_BACKUP_REQUIRED,
             VerificationStatus.RECOVERY_RESTRICTED: VerificationState.RECOVERY_RESTRICTED,
@@ -165,6 +167,13 @@ def require_eligible_actor(actor: AuthenticatedActor) -> AuthenticatedActor:
             code="mobile_verification_required",
             message="Complete mobile verification before accessing meetups.",
             retry_supported=True,
+            appeal_supported=False,
+        )
+    if actor.verification_state is VerificationState.AGE_RESTRICTED:
+        raise AccessEligibilityError(
+            code="age_restricted",
+            message="This account is currently restricted from 18+ meetups.",
+            retry_supported=False,
             appeal_supported=False,
         )
     if (

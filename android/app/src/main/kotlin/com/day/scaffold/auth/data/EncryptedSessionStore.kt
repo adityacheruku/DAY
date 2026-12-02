@@ -76,13 +76,19 @@ class EncryptedSessionStore internal constructor(
     @Synchronized
     override fun saveSession(session: StoredAuthSession): Boolean =
         try {
-            val prefs = prefsProvider() ?: return false
-            prefs.edit()
-                .putString(KEY_BASE_URL, session.baseUrl)
-                .putString(KEY_SESSION_TOKEN, session.sessionToken)
-                .putString(KEY_ACCOUNT_ID, session.accountId)
-                .putString(KEY_SESSION_ID, session.sessionId)
-                .commit()
+            if (session.baseUrl.isBlank()) {
+                false
+            } else {
+                val prefs = prefsProvider() ?: return false
+                val existingAccount = prefs.getString(KEY_ACCOUNT_ID, null)
+                val targetAccount = session.accountId ?: if (existingAccount != null && session.sessionToken.isBlank()) existingAccount else session.accountId
+                prefs.edit()
+                    .putString(KEY_BASE_URL, session.baseUrl)
+                    .putString(KEY_SESSION_TOKEN, session.sessionToken)
+                    .putString(KEY_ACCOUNT_ID, targetAccount)
+                    .putString(KEY_SESSION_ID, session.sessionId)
+                    .commit()
+            }
         } catch (_: Exception) {
             false
         }

@@ -16,6 +16,7 @@ enum class AuthStage {
     NEW_DEVICE_BACKUP,
     RESTRICTED_RECOVERY,
     AUTHENTICATED_MEETUPS,
+    AGE_RESTRICTED,
     DOB_CORRECTION,
     SESSION_MANAGEMENT,
     SIGNING_OUT,
@@ -39,6 +40,31 @@ data class StoredAuthSession(
     val sessionId: String? = null,
 )
 
+interface PendingSessionRetention {
+    fun savePending(session: StoredAuthSession?, oneTimeCredentialConsumed: Boolean)
+    fun readPending(): Pair<StoredAuthSession?, Boolean>
+    fun clear()
+}
+
+class InMemoryPendingSessionRetention : PendingSessionRetention {
+    @Volatile
+    private var snapshot: StoredAuthSession? = null
+    @Volatile
+    private var oneTime: Boolean = false
+
+    override fun savePending(session: StoredAuthSession?, oneTimeCredentialConsumed: Boolean) {
+        snapshot = session
+        oneTime = oneTimeCredentialConsumed && session != null
+    }
+
+    override fun readPending(): Pair<StoredAuthSession?, Boolean> = snapshot to oneTime
+
+    override fun clear() {
+        snapshot = null
+        oneTime = false
+    }
+}
+
 sealed interface SessionReadResult {
     data class Loaded(val session: StoredAuthSession?) : SessionReadResult
     data class Failed(val message: String) : SessionReadResult
@@ -51,6 +77,14 @@ interface SessionStore {
     fun clearAuthCredentials(): Boolean
 }
 
+data class DobCorrectionStatusSummary(
+    val requestId: String,
+    val status: String,
+    val createdAt: String,
+    val reviewedAt: String?,
+    val outcomeMessage: String,
+)
+
 data class AccountStatus(
     val accountId: String,
     val sessionId: String?,
@@ -62,6 +96,8 @@ data class AccountStatus(
     val backupVerified: Boolean,
     val sessionScope: String,
     val accessEligible: Boolean,
+    val verificationState: String = "eligible",
+    val latestDobCorrection: DobCorrectionStatusSummary? = null,
 )
 
 data class OnboardingStartOutcome(
@@ -75,6 +111,7 @@ data class OtpDispatchOutcome(
     val challengeId: String,
     val expiresInSeconds: Int,
     val otpLength: Int = 6,
+    val channel: String = "whatsapp",
 )
 
 data class SigninVerifyOutcome(

@@ -18,7 +18,7 @@ class FixtureMeetupDisplay:
 @dataclass(frozen=True)
 class FixtureActorDisplay:
     display_name: str
-    age: int
+    age: int | None
 
 
 @dataclass(frozen=True)

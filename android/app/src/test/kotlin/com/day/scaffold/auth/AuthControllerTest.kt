@@ -1,8 +1,11 @@
 package com.day.scaffold.auth
 
+import androidx.lifecycle.SavedStateHandle
+import com.day.scaffold.auth.data.CredentialManagerGoogleSignInProvider
 import com.day.scaffold.auth.data.EncryptedSessionStore
 import com.day.scaffold.auth.data.HttpAuthRepository
 import com.day.scaffold.auth.data.InMemorySessionStore
+import com.day.scaffold.auth.data.SavedStatePendingSessionRetention
 import com.day.scaffold.auth.domain.AuthFailure
 import com.day.scaffold.auth.domain.AuthResult
 import com.day.scaffold.auth.domain.AuthStage
@@ -481,6 +484,195 @@ class AuthControllerTest {
             brokenCtrl.bootstrap()
             assertEquals(AuthStage.UNCONFIGURED, brokenCtrl.uiState.value.stage)
             assertEquals("Keystore unavailable", brokenCtrl.uiState.value.errorMessage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `PR22-R8 blank baseUrl rejected, SavedStateHandle retains pending session across process recreation, and authEpoch discards stale in-flight auth response`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            // 1. EncryptedSessionStore rejects blank baseUrl cleanly
+            val blankRejectStore = EncryptedSessionStore(prefsProvider = { null })
+            assertFalse(blankRejectStore.saveSession(StoredAuthSession("   ", "tok")))
+
+            // 2. SavedStateHandle retains one-time pending session across recreated AuthController & supports Retry / Discard
+            val savedStateHandle = SavedStateHandle()
+            val retention1 = SavedStatePendingSessionRetention(savedStateHandle)
+            var allowSave = false
+            var failReadAfterRequest = false
+            var backing: StoredAuthSession? = StoredAuthSession("http://127.0.0.1:$port", "")
+            val store = object : SessionStore {
+                override fun readSession(): SessionReadResult =
+                    if (failReadAfterRequest) SessionReadResult.Failed("transient read glitch")
+                    else SessionReadResult.Loaded(backing)
+
+                override fun currentSession(): StoredAuthSession? = backing
+                override fun saveSession(session: StoredAuthSession): Boolean {
+                    if (!allowSave) return false
+                    backing = session
+                    return true
+                }
+
+                override fun clearAuthCredentials(): Boolean = true
+            }
+            responder = { method, path, _ ->
+                when {
+                    method == "POST" && path == "/auth/v1/recovery/start" -> {
+                        // Even if storage reads start failing after HTTP start, baseUrl was captured cleanly!
+                        failReadAfterRequest = true
+                        200 to """{"session_token":"rec-one-time.secret","session_id":"rec-1","session_scope":"recovery_restricted","next_step":"phone_replace"}"""
+                    }
+                    method == "GET" && path == "/auth/v1/account/status" ->
+                        200 to """{"account_id":"acc-rec","session_id":"rec-1","display_name":"Riya","declared_age":27,"mobile_verified":true,"backup_established":true,"backup_method":"recovery_codes","backup_verified":true,"session_scope":"recovery_restricted","verification_state":"recovery_restricted","access_eligible":false}"""
+                    else -> 404 to """{"code":"not_found","message":"Not found"}"""
+                }
+            }
+
+            val ctrl1 = AuthController(HttpAuthRepository(store), store, scope, pendingRetention = retention1)
+            ctrl1.bootstrap()
+            ctrl1.startAccountRecovery()
+            ctrl1.selectRecoveryMethod(BackupMethod.RECOVERY_CODES)
+            ctrl1.updateRecoveryOldPhone("9876543210")
+            ctrl1.updateRecoveryCodeInput("LAST-CODE-9999")
+            ctrl1.startRestrictedRecoverySession()
+            awaitAuth(ctrl1) { !it.isBusy && it.hasPendingSessionSave }
+            assertTrue(ctrl1.uiState.value.pendingSessionOneTimeWarning)
+
+            // Recreate controller with same SavedStateHandle (simulating OS process recreation while storage still fails)
+            failReadAfterRequest = false
+            val retention2 = SavedStatePendingSessionRetention(savedStateHandle)
+            val ctrl2 = AuthController(HttpAuthRepository(store), store, scope, pendingRetention = retention2)
+            ctrl2.bootstrap()
+            assertTrue(ctrl2.uiState.value.hasPendingSessionSave)
+            assertTrue(ctrl2.uiState.value.pendingSessionOneTimeWarning)
+
+            // Storage recovers on recreated controller -> retrySavePendingSession completes recovery!
+            allowSave = true
+            ctrl2.retrySavePendingSession()
+            awaitAuth(ctrl2) { !it.isBusy && !it.hasPendingSessionSave && it.stage == AuthStage.RESTRICTED_RECOVERY }
+            assertEquals("rec-one-time.secret", backing?.sessionToken)
+
+            // Discard pending clears SavedStateHandle entries cleanly
+            allowSave = false
+            retention2.savePending(StoredAuthSession("http://127.0.0.1:$port", "temp.sec"), oneTimeCredentialConsumed = true)
+            ctrl2.discardPendingSession()
+            assertNull(retention2.readPending().first)
+            assertFalse(ctrl2.uiState.value.hasPendingSessionSave)
+
+            // 3. Stale in-flight /account/status response discarded when authEpoch advances (startCreateAccount)
+            val delayLatch = java.util.concurrent.CountDownLatch(1)
+            val releaseLatch = java.util.concurrent.CountDownLatch(1)
+            val memStore = InMemorySessionStore(StoredAuthSession("http://127.0.0.1:$port", "old.sec"))
+            val staleRepo = object : com.day.scaffold.auth.domain.AuthRepository by HttpAuthRepository(memStore) {
+                override suspend fun getAccountStatus(): AuthResult<com.day.scaffold.auth.domain.AccountStatus> {
+                    delayLatch.countDown()
+                    releaseLatch.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                    return AuthResult.Success(
+                        com.day.scaffold.auth.domain.AccountStatus(
+                            accountId = "stale-acc",
+                            sessionId = "stale-sid",
+                            displayName = "Stale",
+                            declaredAge = 25,
+                            mobileVerified = true,
+                            backupEstablished = true,
+                            backupMethod = BackupMethod.GOOGLE,
+                            backupVerified = true,
+                            sessionScope = "full_access",
+                            accessEligible = true,
+                        )
+                    )
+                }
+            }
+            val ctrl3 = AuthController(staleRepo, memStore, scope)
+            ctrl3.bootstrap()
+            assertTrue(delayLatch.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            ctrl3.startCreateAccount()
+            assertEquals(AuthStage.DOB_DECLARATION, ctrl3.uiState.value.stage)
+            releaseLatch.countDown()
+            Thread.sleep(150)
+            // Prior stale response did NOT hijack the active DOB_DECLARATION flow!
+            assertEquals(AuthStage.DOB_DECLARATION, ctrl3.uiState.value.stage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `credential manager fails closed when unconfigured and WhatsApp OTP + age-restricted + null organizer_age work end-to-end`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            // CredentialManagerGoogleSignInProvider fails closed when client ID missing
+            val unconfiguredGoogle = CredentialManagerGoogleSignInProvider(
+                activityProvider = { null },
+                serverClientId = "   ",
+            )
+            val googleRes = kotlinx.coroutines.runBlocking { unconfiguredGoogle.acquireIdToken("nonce-123") }
+            assertTrue(googleRes is GoogleSignInResult.Unavailable)
+
+            val store = InMemorySessionStore(StoredAuthSession("http://127.0.0.1:$port", "tok.sec"))
+            var returnAgeRestricted = false
+            responder = { method, path, _ ->
+                when {
+                    method == "GET" && path == "/auth/v1/account/status" ->
+                        if (returnAgeRestricted) {
+                            200 to """{"account_id":"acc-minor","session_id":"sid-m","display_name":"Min","declared_age":17,"mobile_verified":true,"backup_established":true,"backup_method":"recovery_codes","backup_verified":true,"session_scope":"full_access","verification_state":"age_restricted","access_eligible":false,"latest_dob_correction":{"request_id":"req-1","status":"approved","created_at":"2026-12-01T10:00:00Z","reviewed_at":"2026-12-02T10:00:00Z","outcome_message":"Confirmed under 18."}}"""
+                        } else {
+                            200 to """{"account_id":"acc-ok","session_id":"sid-ok","display_name":"Maya","declared_age":26,"mobile_verified":true,"backup_established":true,"backup_method":"recovery_codes","backup_verified":true,"session_scope":"full_access","verification_state":"eligible","access_eligible":true}"""
+                        }
+                    method == "POST" && path == "/auth/v1/signin/request-otp" ->
+                        200 to """{"challenge_id":"ch-wa","expires_in_seconds":600,"otp_length":6,"channel":"whatsapp","cooldown_seconds":30,"is_resend":false}"""
+                    method == "GET" && path == "/slice/v1/meetups" ->
+                        200 to """{"meetups":[{"plan_id":"m-1","title":"Coffee Walk","venue":"Indiranagar","starts_at":"2026-12-10T09:00:00Z","theatre_timezone":"Asia/Kolkata","capacity":4,"approved_count":1,"available_seats":3,"derived_status":"upcoming","organizer_name":"Under Review Host","organizer_age":null,"version":1}]}"""
+                    method == "POST" && path == "/slice/v1/meetups/m-1/interest" ->
+                        403 to """{"code":"age_restricted","message":"Account restricted under 18+ requirement."}"""
+                    else -> 404 to """{"code":"not_found","message":"Not found"}"""
+                }
+            }
+
+            // WhatsApp channel propagates cleanly on OTP request
+            val authCtrl = AuthController(HttpAuthRepository(store), store, scope)
+            authCtrl.startSignIn()
+            authCtrl.updatePhoneNumber("9876543210")
+            authCtrl.submitSigninPhone()
+            awaitAuth(authCtrl) { it.stage == AuthStage.OTP_ENTRY }
+            assertEquals("whatsapp", authCtrl.uiState.value.otpChannel)
+
+            // Age-restricted account routes to AGE_RESTRICTED, shows latestDobCorrection, and returnToMeetups stays AGE_RESTRICTED
+            returnAgeRestricted = true
+            authCtrl.refreshAccountStatus()
+            awaitAuth(authCtrl) { !it.isBusy && it.stage == AuthStage.AGE_RESTRICTED }
+            assertEquals("approved", authCtrl.uiState.value.accountStatus?.latestDobCorrection?.status)
+            authCtrl.openDobCorrection()
+            assertEquals(AuthStage.DOB_CORRECTION, authCtrl.uiState.value.stage)
+            authCtrl.returnToMeetups()
+            assertEquals(AuthStage.AGE_RESTRICTED, authCtrl.uiState.value.stage)
+
+            // Nullable organizer_age parses cleanly & 403 age_restricted sets AccessGateReason.AGE_RESTRICTED
+            val meetupRepo = HttpMeetupRepository(
+                sessionProvider = { TransportSessionConfig("http://127.0.0.1:$port", "tok.sec") }
+            )
+            val meetupCtrl = MeetupController(
+                repository = meetupRepo,
+                scope = scope,
+                unresolvedStore = InMemoryUnresolvedWithdrawalStore(),
+            )
+            meetupCtrl.setAuthenticatedAccount("acc-ok", "Maya", 26)
+            meetupCtrl.loadMeetups()
+            val deadline = System.currentTimeMillis() + 3000L
+            while (System.currentTimeMillis() < deadline && meetupCtrl.uiState.value.meetups.isEmpty()) {
+                Thread.sleep(20)
+            }
+            assertEquals(1, meetupCtrl.uiState.value.meetups.size)
+            assertNull(meetupCtrl.uiState.value.meetups.first().organizerAge)
+
+            meetupCtrl.expressInterest("m-1")
+            val gateDeadline = System.currentTimeMillis() + 3000L
+            while (System.currentTimeMillis() < gateDeadline && meetupCtrl.uiState.value.accessBlocked == null) {
+                Thread.sleep(20)
+            }
+            assertEquals(AccessGateReason.AGE_RESTRICTED, meetupCtrl.uiState.value.accessBlocked?.reason)
         } finally {
             scope.cancel()
         }

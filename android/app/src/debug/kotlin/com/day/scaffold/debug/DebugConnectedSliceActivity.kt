@@ -1,5 +1,6 @@
 package com.day.scaffold.debug
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.graphics.Color
@@ -18,10 +19,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.day.scaffold.auth.data.CredentialManagerGoogleSignInProvider
 import com.day.scaffold.auth.data.EncryptedSessionStore
 import com.day.scaffold.auth.data.HttpAuthRepository
+import com.day.scaffold.auth.data.SavedStatePendingSessionRetention
 import com.day.scaffold.auth.domain.AuthStage
 import com.day.scaffold.auth.domain.GoogleSignInProvider
 import com.day.scaffold.auth.domain.GoogleSignInResult
@@ -39,6 +43,7 @@ import com.day.scaffold.meetup.ui.MeetupController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -48,14 +53,22 @@ private class DevGoogleSignInProvider(private val devSub: String = "dev-google-u
         GoogleSignInResult.Token("dev-google:$devSub:$nonce")
 }
 
-class DebugHostViewModel(application: Application) : AndroidViewModel(application) {
+class DebugHostViewModel(
+    application: Application,
+    private val savedStateHandle: SavedStateHandle,
+) : AndroidViewModel(application) {
     val directPrefs = application.getSharedPreferences(DIRECT_PREFS_NAME, Context.MODE_PRIVATE)
     val sessionStore = EncryptedSessionStore(application, prefsName = DEBUG_AUTH_PREFS_NAME)
     val unresolvedStore = SharedPrefsUnresolvedWithdrawalStore(application)
 
     private var initialized = false
+    private var activityRef: WeakReference<Activity?> = WeakReference(null)
     var useDirectTokenMode: Boolean = false
         private set
+
+    fun bindActivity(activity: Activity?) {
+        activityRef = WeakReference(activity)
+    }
 
     lateinit var authController: AuthController
         private set
@@ -68,6 +81,7 @@ class DebugHostViewModel(application: Application) : AndroidViewModel(applicatio
         clearSession: Boolean,
         forceAuthJourney: Boolean,
         devGoogleSub: String,
+        googleClientId: String?,
         userName: String?,
         userAge: Int,
     ) {
@@ -121,11 +135,21 @@ class DebugHostViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
 
+        val googleProvider: GoogleSignInProvider = if (!googleClientId.isNullOrBlank()) {
+            CredentialManagerGoogleSignInProvider(
+                activityProvider = { activityRef.get() },
+                serverClientId = googleClientId,
+            )
+        } else {
+            DevGoogleSignInProvider(devGoogleSub)
+        }
+
         authController = AuthController(
             repository = HttpAuthRepository(sessionStore),
             sessionStore = sessionStore,
             scope = viewModelScope,
-            googleSignInProvider = DevGoogleSignInProvider(devGoogleSub),
+            googleSignInProvider = googleProvider,
+            pendingRetention = SavedStatePendingSessionRetention(savedStateHandle),
         )
         meetupController = MeetupController(
             repository = HttpMeetupRepository(
@@ -161,12 +185,14 @@ class DebugConnectedSliceActivity : ComponentActivity() {
         )
 
         val vm = ViewModelProvider(this)[DebugHostViewModel::class.java]
+        vm.bindActivity(this)
         vm.initIfNeeded(
             extraUrl = intent.getStringExtra(EXTRA_BASE_URL),
             extraToken = intent.getStringExtra(EXTRA_BEARER_TOKEN),
             clearSession = intent.getBooleanExtra(EXTRA_CLEAR_SESSION, false),
             forceAuthJourney = intent.getBooleanExtra(EXTRA_AUTH_JOURNEY, false),
             devGoogleSub = intent.getStringExtra(EXTRA_DEV_GOOGLE_SUB) ?: "dev-google-user-1",
+            googleClientId = intent.getStringExtra(EXTRA_GOOGLE_CLIENT_ID),
             userName = intent.getStringExtra(EXTRA_USER_NAME),
             userAge = intent.getIntExtra(EXTRA_USER_AGE, 28),
         )
@@ -233,6 +259,10 @@ class DebugConnectedSliceActivity : ComponentActivity() {
                             vm.meetupController.resetForSignedOutAccount()
                             vm.authController.onSessionUnauthorized()
                         },
+                        onAgeRestrictedSession = {
+                            vm.meetupController.resetForSignedOutAccount()
+                            vm.authController.refreshAccountStatus()
+                        },
                         onOpenDobCorrection = vm.authController::openDobCorrection,
                         onOpenSessionManagement = vm.authController::openSessionManagement,
                         onSignOut = vm.authController::logout,
@@ -298,6 +328,7 @@ class DebugConnectedSliceActivity : ComponentActivity() {
         const val EXTRA_CLEAR_SESSION = "clear_session"
         const val EXTRA_AUTH_JOURNEY = "auth_journey"
         const val EXTRA_DEV_GOOGLE_SUB = "dev_google_sub"
+        const val EXTRA_GOOGLE_CLIENT_ID = "google_client_id"
         const val EXTRA_USER_NAME = "user_name"
         const val EXTRA_USER_AGE = "user_age"
     }

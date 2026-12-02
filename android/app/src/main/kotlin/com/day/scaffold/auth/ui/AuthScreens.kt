@@ -80,6 +80,12 @@ fun AuthScreenHost(
                     onClick = controller::retrySavePendingSession,
                     isBusy = state.isBusy,
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                SecondaryAuthButton(
+                    text = "Discard unsaved session",
+                    onClick = controller::discardPendingSession,
+                    enabled = !state.isBusy,
+                )
             }
         }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -168,7 +174,15 @@ fun AuthScreenHost(
                     onDobChange = controller::updateDobCorrectionInput,
                     onReasonChange = controller::updateDobCorrectionReason,
                     onSubmit = controller::submitDobCorrection,
+                    onRefreshStatus = controller::refreshAccountStatus,
                     onBack = controller::returnToMeetups,
+                )
+                AuthStage.AGE_RESTRICTED -> AgeRestrictedScreen(
+                    state = state,
+                    onOpenDobCorrection = controller::openDobCorrection,
+                    onOpenSessions = controller::openSessionManagement,
+                    onRefresh = controller::refreshAccountStatus,
+                    onSignOut = controller::logout,
                 )
                 AuthStage.SESSION_MANAGEMENT -> SessionManagementScreen(
                     state = state,
@@ -496,9 +510,10 @@ private fun OTPEntryScreen(
     devOtpHelperButton: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val channelText = if (state.otpChannel == "sms") "SMS" else "WhatsApp"
     AuthScaffold(
         title = "Enter verification code",
-        subtitle = "We sent a ${state.otpLength}-digit code to ${state.activeE164Phone}.",
+        subtitle = "We sent a ${state.otpLength}-digit $channelText code to ${state.activeE164Phone}. Resends repeat this same active code.",
         errorMessage = state.errorMessage,
         infoBanner = state.infoBanner,
         onBack = onBack,
@@ -909,22 +924,36 @@ private fun DOBCorrectionRequestScreen(
     onDobChange: (String) -> Unit,
     onReasonChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    onRefreshStatus: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val latest = state.accountStatus?.latestDobCorrection
+    val hasPending = latest?.status == "pending" || state.dobCorrectionSubmittedId != null
     AuthScaffold(
         title = "Date of birth correction",
-        subtitle = "Submit a correction request for review. Your displayed age stays unchanged until reviewed.",
+        subtitle = "Submit a correction request for manual review (one request per 30 days). Your displayed age stays unchanged until reviewed.",
         errorMessage = state.errorMessage,
         infoBanner = state.infoBanner,
         onBack = onBack,
         modifier = modifier,
     ) {
+        if (latest != null) {
+            DobCorrectionStatusCard(latest = latest)
+            Spacer(modifier = Modifier.height(14.dp))
+            SecondaryAuthButton(
+                text = "Refresh review status",
+                onClick = onRefreshStatus,
+                enabled = !state.isBusy,
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+        }
         OutlinedTextField(
             value = state.dobCorrectionInput,
             onValueChange = onDobChange,
             label = { Text("Requested date of birth (YYYY-MM-DD)") },
             singleLine = true,
+            enabled = !hasPending && !state.isBusy,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(modifier = Modifier.height(12.dp))
@@ -932,16 +961,88 @@ private fun DOBCorrectionRequestScreen(
             value = state.dobCorrectionReasonInput,
             onValueChange = onReasonChange,
             label = { Text("Reason for correction") },
+            enabled = !hasPending && !state.isBusy,
             modifier = Modifier.fillMaxWidth(),
             minLines = 3,
         )
         Spacer(modifier = Modifier.height(20.dp))
         PrimaryAuthButton(
-            text = "Submit request",
+            text = if (hasPending) "Request pending review" else "Submit request",
             onClick = onSubmit,
-            enabled = state.dobCorrectionSubmittedId == null,
+            enabled = !hasPending,
             isBusy = state.isBusy,
         )
+    }
+}
+
+@Composable
+private fun DobCorrectionStatusCard(latest: com.day.scaffold.auth.domain.DobCorrectionStatusSummary) {
+    val label = when (latest.status) {
+        "approved" -> "Correction status: Approved"
+        "rejected" -> "Correction status: Declined"
+        else -> "Correction status: Pending manual review"
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(DayPalette.SurfaceSubtle, RoundedCornerShape(8.dp))
+            .border(1.dp, DayPalette.BorderSubtle, RoundedCornerShape(8.dp))
+            .padding(14.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Text(text = label, style = DayTypography.LabelSemiBold)
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(text = latest.outcomeMessage, style = DayTypography.Secondary)
+    }
+}
+
+@Composable
+private fun AgeRestrictedScreen(
+    state: AuthUiState,
+    onOpenDobCorrection: () -> Unit,
+    onOpenSessions: () -> Unit,
+    onRefresh: () -> Unit,
+    onSignOut: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val latest = state.accountStatus?.latestDobCorrection
+    AuthScaffold(
+        title = "18+ meetups unavailable",
+        subtitle = "Accounts under 18 cannot access meetups. Any upcoming meetup plans or participant requests were cancelled or withdrawn, while your account remains active for support or deletion.",
+        errorMessage = state.errorMessage,
+        infoBanner = state.infoBanner,
+        modifier = modifier,
+    ) {
+        if (latest != null) {
+            DobCorrectionStatusCard(latest = latest)
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+        PrimaryAuthButton(
+            text = "Date-of-birth correction request",
+            onClick = onOpenDobCorrection,
+            isBusy = state.isBusy,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        SecondaryAuthButton(
+            text = "Sessions & delete account",
+            onClick = onOpenSessions,
+            enabled = !state.isBusy,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        SecondaryAuthButton(
+            text = "Refresh status",
+            onClick = onRefresh,
+            enabled = !state.isBusy,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        TextButton(
+            onClick = onSignOut,
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp),
+        ) {
+            Text("Sign out", style = DayTypography.Secondary)
+        }
     }
 }
 

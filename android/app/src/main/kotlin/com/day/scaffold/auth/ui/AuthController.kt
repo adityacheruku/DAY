@@ -10,7 +10,9 @@ import com.day.scaffold.auth.domain.BackupMethod
 import com.day.scaffold.auth.domain.DobValidation
 import com.day.scaffold.auth.domain.GoogleSignInProvider
 import com.day.scaffold.auth.domain.GoogleSignInResult
+import com.day.scaffold.auth.domain.InMemoryPendingSessionRetention
 import com.day.scaffold.auth.domain.OtpPurpose
+import com.day.scaffold.auth.domain.PendingSessionRetention
 import com.day.scaffold.auth.domain.SessionInfo
 import com.day.scaffold.auth.domain.SessionReadResult
 import com.day.scaffold.auth.domain.SessionStore
@@ -43,9 +45,11 @@ data class AuthUiState(
     val activeE164Phone: String = "",
     val otpCodeInput: String = "",
     val otpLength: Int = 6,
+    val otpChannel: String = "whatsapp",
     val otpPurpose: OtpPurpose = OtpPurpose.ONBOARDING_PHONE,
     val resendCooldownSeconds: Int = 0,
     val hasPendingSessionSave: Boolean = false,
+    val pendingSessionOneTimeWarning: Boolean = false,
     val logoutOriginStage: AuthStage = AuthStage.SESSION_MANAGEMENT,
     val logoutUncertain: Boolean = false,
 
@@ -74,13 +78,46 @@ class AuthController(
     private val sessionStore: SessionStore,
     private val scope: CoroutineScope,
     private val googleSignInProvider: GoogleSignInProvider = UnconfiguredGoogleSignInProvider(),
+    private val pendingRetention: PendingSessionRetention = InMemoryPendingSessionRetention(),
 ) {
     private val _uiState = MutableStateFlow(AuthUiState())
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
     private var cooldownJob: Job? = null
     private var pendingSaveSession: StoredAuthSession? = null
+    private var authEpoch: Long = 0L
+
+    private fun advanceEpochAndClearPending(): Long {
+        authEpoch += 1L
+        pendingSaveSession = null
+        pendingRetention.clear()
+        return authEpoch
+    }
 
     fun bootstrap() {
+        val (retainedPending, retainedOneTime) = pendingRetention.readPending()
+        if (retainedPending != null && retainedPending.baseUrl.isNotBlank() && retainedPending.sessionToken.isNotBlank()) {
+            if (sessionStore.saveSession(retainedPending)) {
+                pendingSaveSession = null
+                pendingRetention.clear()
+            } else {
+                pendingSaveSession = retainedPending
+                _uiState.update {
+                    it.copy(
+                        stage = AuthStage.WELCOME,
+                        isBusy = false,
+                        hasPendingSessionSave = true,
+                        pendingSessionOneTimeWarning = retainedOneTime,
+                        errorMessage = if (retainedOneTime) {
+                            "A recovery session was restored after process recreation, but encrypted storage is unavailable. Tap Retry saving session to avoid losing this one-time session."
+                        } else {
+                            "A session was restored after process recreation, but encrypted storage is unavailable. Tap Retry saving session."
+                        },
+                    )
+                }
+                return
+            }
+        }
+
         val stored = when (val read = sessionStore.readSession()) {
             is SessionReadResult.Failed -> {
                 _uiState.update {
@@ -109,9 +146,12 @@ class AuthController(
             return
         }
 
+        val epoch = authEpoch
         _uiState.update { it.copy(stage = AuthStage.CHECKING_SESSION, isBusy = true, errorMessage = null) }
         scope.launch {
-            when (val res = repository.getAccountStatus()) {
+            val res = repository.getAccountStatus()
+            if (epoch != authEpoch) return@launch
+            when (res) {
                 is AuthResult.Success -> applyServerAccountStatus(res.value)
                 is AuthResult.Failure -> {
                     when (val err = res.error) {
@@ -140,6 +180,7 @@ class AuthController(
     private fun applyServerAccountStatus(status: AccountStatus) {
         val targetStage = when {
             status.sessionScope == "recovery_restricted" -> AuthStage.RESTRICTED_RECOVERY
+            status.verificationState == "age_restricted" -> AuthStage.AGE_RESTRICTED
             !status.mobileVerified -> AuthStage.PHONE_ENTRY
             !status.backupEstablished -> AuthStage.BACKUP_SETUP
             status.sessionScope == "new_device_pending_backup" || !status.backupVerified ->
@@ -159,10 +200,20 @@ class AuthController(
     }
 
     fun goToWelcome() {
-        _uiState.update { it.copy(stage = AuthStage.WELCOME, errorMessage = null, infoBanner = null) }
+        advanceEpochAndClearPending()
+        _uiState.update {
+            it.copy(
+                stage = AuthStage.WELCOME,
+                errorMessage = null,
+                infoBanner = null,
+                hasPendingSessionSave = false,
+                pendingSessionOneTimeWarning = false,
+            )
+        }
     }
 
     fun startCreateAccount() {
+        advanceEpochAndClearPending()
         _uiState.update {
             it.copy(
                 stage = AuthStage.DOB_DECLARATION,
@@ -171,11 +222,14 @@ class AuthController(
                 otpCodeInput = "",
                 generatedRecoveryCodes = emptyList(),
                 recoveryCodesAcknowledged = false,
+                hasPendingSessionSave = false,
+                pendingSessionOneTimeWarning = false,
             )
         }
     }
 
     fun startSignIn() {
+        advanceEpochAndClearPending()
         _uiState.update {
             it.copy(
                 stage = AuthStage.SIGN_IN,
@@ -183,11 +237,14 @@ class AuthController(
                 infoBanner = null,
                 otpCodeInput = "",
                 recoveryCodeInput = "",
+                hasPendingSessionSave = false,
+                pendingSessionOneTimeWarning = false,
             )
         }
     }
 
     fun startAccountRecovery() {
+        advanceEpochAndClearPending()
         _uiState.update {
             it.copy(
                 stage = AuthStage.RESTRICTED_RECOVERY,
@@ -196,6 +253,8 @@ class AuthController(
                 otpCodeInput = "",
                 recoveryCodeInput = "",
                 recoveryOtpRequested = false,
+                hasPendingSessionSave = false,
+                pendingSessionOneTimeWarning = false,
             )
         }
     }
@@ -267,9 +326,12 @@ class AuthController(
             return
         }
 
+        val epoch = authEpoch
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
-            when (val res = repository.startOnboarding(name, st.dobInput.trim(), true)) {
+            val res = repository.startOnboarding(name, st.dobInput.trim(), true)
+            if (epoch != authEpoch) return@launch
+            when (res) {
                 is AuthResult.Success -> {
                     _uiState.update {
                         it.copy(
@@ -279,7 +341,7 @@ class AuthController(
                         )
                     }
                 }
-                is AuthResult.Failure -> handleOperationFailure(res.error)
+                is AuthResult.Failure -> handleOperationFailure(res.error, oneTimeConsumed = false)
             }
         }
     }
@@ -290,6 +352,9 @@ class AuthController(
         return "$cc$digits"
     }
 
+    private fun channelLabel(channel: String): String =
+        if (channel == "sms") "SMS" else "WhatsApp"
+
     fun submitOnboardingPhone() {
         val st = _uiState.value
         val e164 = composeE164(st.countryCodeInput, st.phoneNumberInput)
@@ -297,9 +362,12 @@ class AuthController(
             _uiState.update { it.copy(errorMessage = "Enter a valid mobile number with country code.") }
             return
         }
+        val epoch = authEpoch
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
-            when (val res = repository.requestOnboardingOtp(e164)) {
+            val res = repository.requestOnboardingOtp(e164)
+            if (epoch != authEpoch) return@launch
+            when (res) {
                 is AuthResult.Success -> {
                     startCooldown(60)
                     _uiState.update {
@@ -309,8 +377,9 @@ class AuthController(
                             activeE164Phone = e164,
                             otpCodeInput = "",
                             otpLength = res.value.otpLength,
+                            otpChannel = res.value.channel,
                             isBusy = false,
-                            infoBanner = "Enter the ${res.value.otpLength}-digit code sent to $e164.",
+                            infoBanner = "Enter the ${res.value.otpLength}-digit ${channelLabel(res.value.channel)} code sent to $e164.",
                         )
                     }
                 }
@@ -328,9 +397,12 @@ class AuthController(
             _uiState.update { it.copy(errorMessage = "Enter a valid mobile number with country code.") }
             return
         }
+        val epoch = authEpoch
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
-            when (val res = repository.requestSigninOtp(e164)) {
+            val res = repository.requestSigninOtp(e164)
+            if (epoch != authEpoch) return@launch
+            when (res) {
                 is AuthResult.Success -> {
                     startCooldown(60)
                     _uiState.update {
@@ -340,8 +412,9 @@ class AuthController(
                             activeE164Phone = e164,
                             otpCodeInput = "",
                             otpLength = res.value.otpLength,
+                            otpChannel = res.value.channel,
                             isBusy = false,
-                            infoBanner = "Enter the ${res.value.otpLength}-digit sign-in code sent to $e164.",
+                            infoBanner = "Enter the ${res.value.otpLength}-digit ${channelLabel(res.value.channel)} sign-in code sent to $e164.",
                         )
                     }
                 }
@@ -355,6 +428,7 @@ class AuthController(
     fun resendOtp() {
         val st = _uiState.value
         if (st.resendCooldownSeconds > 0 || st.isBusy) return
+        val epoch = authEpoch
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
             val res = when (st.otpPurpose) {
@@ -362,6 +436,7 @@ class AuthController(
                 OtpPurpose.SIGN_IN -> repository.requestSigninOtp(st.activeE164Phone)
                 OtpPurpose.RECOVERY_PHONE_REPLACE -> repository.requestPhoneReplaceOtp(st.activeE164Phone)
             }
+            if (epoch != authEpoch) return@launch
             when (res) {
                 is AuthResult.Success -> {
                     startCooldown(60)
@@ -370,7 +445,8 @@ class AuthController(
                             isBusy = false,
                             otpCodeInput = "",
                             otpLength = res.value.otpLength,
-                            infoBanner = "A new ${res.value.otpLength}-digit verification code was sent.",
+                            otpChannel = res.value.channel,
+                            infoBanner = "Resent the ${res.value.otpLength}-digit ${channelLabel(res.value.channel)} verification code.",
                         )
                     }
                 }
@@ -389,11 +465,14 @@ class AuthController(
             _uiState.update { it.copy(errorMessage = "Enter the $expectedLength-digit verification code.") }
             return
         }
+        val epoch = authEpoch
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
             when (st.otpPurpose) {
                 OtpPurpose.ONBOARDING_PHONE -> {
-                    when (val res = repository.verifyOnboardingOtp(st.activeE164Phone, code)) {
+                    val res = repository.verifyOnboardingOtp(st.activeE164Phone, code)
+                    if (epoch != authEpoch) return@launch
+                    when (res) {
                         is AuthResult.Success -> _uiState.update {
                             it.copy(
                                 stage = AuthStage.BACKUP_SETUP,
@@ -402,11 +481,13 @@ class AuthController(
                                 infoBanner = null,
                             )
                         }
-                        is AuthResult.Failure -> handleOperationFailure(res.error)
+                        is AuthResult.Failure -> handleOperationFailure(res.error, oneTimeConsumed = false)
                     }
                 }
                 OtpPurpose.SIGN_IN -> {
-                    when (val res = repository.verifySigninOtp(st.activeE164Phone, code)) {
+                    val res = repository.verifySigninOtp(st.activeE164Phone, code)
+                    if (epoch != authEpoch) return@launch
+                    when (res) {
                         is AuthResult.Success -> {
                             val nextStage = if (res.value.nextStep == "backup_setup") {
                                 AuthStage.BACKUP_SETUP
@@ -424,7 +505,7 @@ class AuthController(
                                 )
                             }
                         }
-                        is AuthResult.Failure -> handleOperationFailure(res.error)
+                        is AuthResult.Failure -> handleOperationFailure(res.error, oneTimeConsumed = false)
                     }
                 }
                 OtpPurpose.RECOVERY_PHONE_REPLACE -> Unit
@@ -526,9 +607,11 @@ class AuthController(
     }
 
     fun verifyNewDeviceWithGoogle() {
+        val epoch = authEpoch
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
             val nonceRes = repository.issueNonce("new_device_backup")
+            if (epoch != authEpoch) return@launch
             if (nonceRes is AuthResult.Failure) {
                 _uiState.update { it.copy(isBusy = false, errorMessage = failureMessage(nonceRes.error)) }
                 return@launch
@@ -536,9 +619,11 @@ class AuthController(
             val nonce = (nonceRes as AuthResult.Success).value
             when (val tokenRes = googleSignInProvider.acquireIdToken(nonce)) {
                 is GoogleSignInResult.Token -> {
-                    when (val res = repository.verifyNewDeviceBackup(googleIdToken = tokenRes.idToken, nonce = nonce)) {
+                    val res = repository.verifyNewDeviceBackup(googleIdToken = tokenRes.idToken, nonce = nonce)
+                    if (epoch != authEpoch) return@launch
+                    when (res) {
                         is AuthResult.Success -> refreshStatusAndEnterMeetups()
-                        is AuthResult.Failure -> handleOperationFailure(res.error)
+                        is AuthResult.Failure -> handleOperationFailure(res.error, oneTimeConsumed = false)
                     }
                 }
                 is GoogleSignInResult.Unavailable -> _uiState.update {
@@ -560,9 +645,12 @@ class AuthController(
             _uiState.update { it.copy(errorMessage = "Enter one of your saved recovery codes.") }
             return
         }
+        val epoch = authEpoch
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
-            when (val res = repository.verifyNewDeviceBackup(recoveryCode = code)) {
+            val res = repository.verifyNewDeviceBackup(recoveryCode = code)
+            if (epoch != authEpoch) return@launch
+            when (res) {
                 is AuthResult.Success -> refreshStatusAndEnterMeetups()
                 is AuthResult.Failure -> _uiState.update {
                     it.copy(isBusy = false, errorMessage = failureMessage(res.error))
@@ -573,10 +661,12 @@ class AuthController(
 
     fun startRestrictedRecoverySession() {
         val st = _uiState.value
+        val epoch = authEpoch
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
             if (st.recoveryMethodChoice == BackupMethod.GOOGLE) {
                 val nonceRes = repository.issueNonce("recovery_start")
+                if (epoch != authEpoch) return@launch
                 if (nonceRes is AuthResult.Failure) {
                     _uiState.update { it.copy(isBusy = false, errorMessage = failureMessage(nonceRes.error)) }
                     return@launch
@@ -584,13 +674,15 @@ class AuthController(
                 val nonce = (nonceRes as AuthResult.Success).value
                 when (val tokenRes = googleSignInProvider.acquireIdToken(nonce)) {
                     is GoogleSignInResult.Token -> {
-                        when (val res = repository.startRecovery(
+                        val res = repository.startRecovery(
                             method = BackupMethod.GOOGLE,
                             googleIdToken = tokenRes.idToken,
                             nonce = nonce,
-                        )) {
+                        )
+                        if (epoch != authEpoch) return@launch
+                        when (res) {
                             is AuthResult.Success -> refreshStatusForRestrictedRecovery()
-                            is AuthResult.Failure -> handleOperationFailure(res.error)
+                            is AuthResult.Failure -> handleOperationFailure(res.error, oneTimeConsumed = false)
                         }
                     }
                     is GoogleSignInResult.Unavailable -> _uiState.update {
@@ -612,13 +704,15 @@ class AuthController(
                     }
                     return@launch
                 }
-                when (val res = repository.startRecovery(
+                val res = repository.startRecovery(
                     method = BackupMethod.RECOVERY_CODES,
                     phoneE164 = oldPhone,
                     recoveryCode = code,
-                )) {
+                )
+                if (epoch != authEpoch) return@launch
+                when (res) {
                     is AuthResult.Success -> refreshStatusForRestrictedRecovery()
-                    is AuthResult.Failure -> handleOperationFailure(res.error)
+                    is AuthResult.Failure -> handleOperationFailure(res.error, oneTimeConsumed = true)
                 }
             }
         }
@@ -649,9 +743,12 @@ class AuthController(
             _uiState.update { it.copy(errorMessage = "Enter your new mobile number.") }
             return
         }
+        val epoch = authEpoch
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
-            when (val res = repository.requestPhoneReplaceOtp(newE164)) {
+            val res = repository.requestPhoneReplaceOtp(newE164)
+            if (epoch != authEpoch) return@launch
+            when (res) {
                 is AuthResult.Success -> {
                     startCooldown(60)
                     _uiState.update {
@@ -662,7 +759,8 @@ class AuthController(
                             otpPurpose = OtpPurpose.RECOVERY_PHONE_REPLACE,
                             otpCodeInput = "",
                             otpLength = res.value.otpLength,
-                            infoBanner = "Enter the ${res.value.otpLength}-digit code sent to $newE164.",
+                            otpChannel = res.value.channel,
+                            infoBanner = "Enter the ${res.value.otpLength}-digit ${channelLabel(res.value.channel)} code sent to $newE164.",
                         )
                     }
                 }
@@ -681,11 +779,14 @@ class AuthController(
             _uiState.update { it.copy(errorMessage = "Enter the $expectedLength-digit verification code.") }
             return
         }
+        val epoch = authEpoch
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
-            when (val res = repository.completePhoneReplace(st.activeE164Phone, code)) {
+            val res = repository.completePhoneReplace(st.activeE164Phone, code)
+            if (epoch != authEpoch) return@launch
+            when (res) {
                 is AuthResult.Success -> refreshStatusAndEnterMeetups()
-                is AuthResult.Failure -> handleOperationFailure(res.error)
+                is AuthResult.Failure -> handleOperationFailure(res.error, oneTimeConsumed = true)
             }
         }
     }
@@ -715,12 +816,17 @@ class AuthController(
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
             when (val res = repository.submitDobCorrectionRequest(st.dobCorrectionInput.trim(), reason)) {
-                is AuthResult.Success -> _uiState.update {
-                    it.copy(
-                        isBusy = false,
-                        dobCorrectionSubmittedId = res.value.requestId,
-                        infoBanner = "Correction request submitted for review.",
-                    )
+                is AuthResult.Success -> {
+                    val refreshed = repository.getAccountStatus()
+                    val latestStatus = (refreshed as? AuthResult.Success)?.value ?: _uiState.value.accountStatus
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            accountStatus = latestStatus,
+                            dobCorrectionSubmittedId = res.value.requestId,
+                            infoBanner = "Correction request submitted for manual review. One request is allowed every 30 days.",
+                        )
+                    }
                 }
                 is AuthResult.Failure -> _uiState.update {
                     it.copy(isBusy = false, errorMessage = failureMessage(res.error))
@@ -765,12 +871,31 @@ class AuthController(
     }
 
     fun returnToMeetups() {
+        val status = _uiState.value.accountStatus
+        val target = when {
+            status?.verificationState == "age_restricted" -> AuthStage.AGE_RESTRICTED
+            status?.accessEligible == true -> AuthStage.AUTHENTICATED_MEETUPS
+            else -> AuthStage.WELCOME
+        }
         _uiState.update {
             it.copy(
-                stage = AuthStage.AUTHENTICATED_MEETUPS,
+                stage = target,
                 errorMessage = null,
                 infoBanner = null,
             )
+        }
+    }
+
+    fun refreshAccountStatus() {
+        val epoch = authEpoch
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            val res = repository.getAccountStatus()
+            if (epoch != authEpoch) return@launch
+            when (res) {
+                is AuthResult.Success -> applyServerAccountStatus(res.value)
+                is AuthResult.Failure -> handleOperationFailure(res.error, oneTimeConsumed = false)
+            }
         }
     }
 
@@ -781,6 +906,7 @@ class AuthController(
         } else {
             current.stage
         }
+        val epoch = advanceEpochAndClearPending()
         _uiState.update {
             it.copy(
                 stage = AuthStage.SIGNING_OUT,
@@ -789,12 +915,15 @@ class AuthController(
                 infoBanner = null,
                 logoutOriginStage = origin,
                 logoutUncertain = false,
+                hasPendingSessionSave = false,
+                pendingSessionOneTimeWarning = false,
             )
         }
         scope.launch {
-            when (val res = repository.logout()) {
+            val res = repository.logout()
+            if (epoch != authEpoch) return@launch
+            when (res) {
                 is AuthResult.Success -> {
-                    pendingSaveSession = null
                     _uiState.update {
                         AuthUiState(stage = AuthStage.WELCOME, isBusy = false, infoBanner = "Signed out.")
                     }
@@ -825,7 +954,7 @@ class AuthController(
             }
             return
         }
-        pendingSaveSession = null
+        advanceEpochAndClearPending()
         _uiState.update {
             AuthUiState(
                 stage = AuthStage.WELCOME,
@@ -846,7 +975,7 @@ class AuthController(
                 infoBanner = "Sign-out was cancelled. Retry sign out when connected.",
             )
         }
-        if (origin == AuthStage.AUTHENTICATED_MEETUPS || origin == AuthStage.SESSION_MANAGEMENT) {
+        if (origin == AuthStage.AUTHENTICATED_MEETUPS || origin == AuthStage.SESSION_MANAGEMENT || origin == AuthStage.AGE_RESTRICTED) {
             scope.launch {
                 val check = repository.getAccountStatus()
                 if (check is AuthResult.Failure && check.error is AuthFailure.Unauthorized) {
@@ -857,12 +986,15 @@ class AuthController(
     }
 
     fun retrySavePendingSession() {
-        val pending = pendingSaveSession ?: return
+        val pending = pendingSaveSession ?: pendingRetention.readPending().first ?: return
+        val epoch = authEpoch
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
             if (sessionStore.saveSession(pending)) {
+                if (epoch != authEpoch) return@launch
                 pendingSaveSession = null
-                _uiState.update { it.copy(hasPendingSessionSave = false) }
+                pendingRetention.clear()
+                _uiState.update { it.copy(hasPendingSessionSave = false, pendingSessionOneTimeWarning = false) }
                 refreshStatusAndEnterMeetups()
             } else {
                 _uiState.update {
@@ -876,23 +1008,40 @@ class AuthController(
         }
     }
 
-    private fun handleOperationFailure(failure: AuthFailure) {
+    fun discardPendingSession() {
+        advanceEpochAndClearPending()
+        _uiState.update {
+            it.copy(
+                hasPendingSessionSave = false,
+                pendingSessionOneTimeWarning = false,
+                errorMessage = null,
+                infoBanner = "Discarded unsaved session.",
+            )
+        }
+    }
+
+    private fun handleOperationFailure(failure: AuthFailure, oneTimeConsumed: Boolean = false) {
         if (failure is AuthFailure.LocalStorageFailure && failure.pendingSession != null) {
             pendingSaveSession = failure.pendingSession
+            pendingRetention.savePending(failure.pendingSession, oneTimeCredentialConsumed = oneTimeConsumed)
         }
         _uiState.update {
             it.copy(
                 isBusy = false,
                 hasPendingSessionSave = pendingSaveSession != null,
+                pendingSessionOneTimeWarning = (pendingSaveSession != null && oneTimeConsumed) || it.pendingSessionOneTimeWarning,
                 errorMessage = failureMessage(failure),
             )
         }
     }
 
     fun deleteAccount() {
+        val epoch = advanceEpochAndClearPending()
         _uiState.update { it.copy(isBusy = true, errorMessage = null) }
         scope.launch {
-            when (val res = repository.deleteAccount()) {
+            val res = repository.deleteAccount()
+            if (epoch != authEpoch) return@launch
+            when (res) {
                 is AuthResult.Success -> {
                     if (!sessionStore.clearAuthCredentials()) {
                         _uiState.update {
@@ -913,6 +1062,7 @@ class AuthController(
     }
 
     fun onSessionUnauthorized() {
+        advanceEpochAndClearPending()
         sessionStore.clearAuthCredentials()
         _uiState.update {
             AuthUiState(

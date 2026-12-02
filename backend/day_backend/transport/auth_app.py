@@ -2,11 +2,12 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Security, status
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Security, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from day_backend.adapters.auth_providers import TrustedProxyConfig, extract_client_ip
 from day_backend.application.auth_services import (
     AuthOutcome,
     AuthReason,
@@ -29,6 +30,7 @@ from day_backend.transport.auth_schemas import (
     BackupSetupResponse,
     DobCorrectionRequest,
     DobCorrectionResponse,
+    DobCorrectionStatusPayload,
     LinkGoogleRequest,
     OnboardingPhoneVerifyResponse,
     OnboardingStartRequest,
@@ -61,6 +63,7 @@ def _auth_error(reason: AuthReason | None) -> HTTPException:
     if r in (
         AuthReason.UNDERAGE,
         AuthReason.ADULT_DECLARATION_REQUIRED,
+        AuthReason.AGE_RESTRICTED,
         AuthReason.SESSION_SCOPE_INVALID,
         AuthReason.PHONE_NOT_VERIFIED,
         AuthReason.BACKUP_REQUIRED,
@@ -79,9 +82,14 @@ def _auth_error(reason: AuthReason | None) -> HTTPException:
         AuthReason.GOOGLE_SUB_COLLISION,
         AuthReason.BACKUP_ALREADY_ESTABLISHED,
         AuthReason.OTP_USED,
+        AuthReason.UPWARD_AGE_CORRECTION_BLOCKED,
     ):
         status_code = status.HTTP_409_CONFLICT
-    elif r == AuthReason.RATE_LIMITED:
+    elif r in (
+        AuthReason.RATE_LIMITED,
+        AuthReason.OTP_COOLDOWN,
+        AuthReason.DOB_CORRECTION_RATE_LIMITED,
+    ):
         status_code = status.HTTP_429_TOO_MANY_REQUESTS
     elif r in (
         AuthReason.SMS_UNAVAILABLE,
@@ -104,16 +112,22 @@ def _auth_error(reason: AuthReason | None) -> HTTPException:
     messages = {
         AuthReason.UNDERAGE: "You must be 18 or older to create a Day account.",
         AuthReason.ADULT_DECLARATION_REQUIRED: "You must confirm that you are 18 or older.",
+        AuthReason.AGE_RESTRICTED: "This account is currently restricted from 18+ meetups.",
         AuthReason.INVALID_DOB: "Enter a valid date of birth.",
         AuthReason.FUTURE_DOB: "Date of birth cannot be in the future.",
         AuthReason.INVALID_DISPLAY_NAME: "Display name must be 1 to 100 characters.",
         AuthReason.INVALID_PHONE: "Enter a valid mobile number with country code (E.164).",
+        AuthReason.CHANNEL_UNSUPPORTED: "Requested verification delivery channel is unavailable.",
         AuthReason.PHONE_ALREADY_REGISTERED: "This phone number is already linked to an existing account.",
         AuthReason.PHONE_ALREADY_VERIFIED: "A mobile number is already verified for this account.",
         AuthReason.PHONE_NOT_VERIFIED: "Verify your mobile number before establishing a backup method.",
         AuthReason.GOOGLE_SUB_COLLISION: "This Google account is already linked to another Day account.",
+        AuthReason.OTP_COOLDOWN: "Please wait before requesting another verification code.",
         AuthReason.RATE_LIMITED: "Too many verification attempts. Please wait and try again later.",
-        AuthReason.SMS_UNAVAILABLE: "SMS verification is not configured in this environment.",
+        AuthReason.DOB_CORRECTION_RATE_LIMITED: "Only one date-of-birth correction request may be submitted every 30 days.",
+        AuthReason.UPWARD_AGE_CORRECTION_BLOCKED: "Corrections from under-18 to 18+ cannot be approved until an approved verification method exists.",
+        AuthReason.SMS_UNAVAILABLE: "OTP delivery provider is not configured in this environment.",
+        AuthReason.SMS_FAILED: "Verification code delivery could not be confirmed. If you received a code, enter it below or retry after cooldown.",
         AuthReason.GOOGLE_UNAVAILABLE: "Google Sign-In verification is not configured in this environment.",
         AuthReason.OTP_EXPIRED: "Verification code expired. Request a new code.",
         AuthReason.OTP_USED: "Verification code was already used.",
@@ -140,6 +154,7 @@ def create_auth_router(
     *,
     auth_service: AuthService | None = None,
     access_boundary: AccessBoundary | None = None,
+    trusted_proxy_config: TrustedProxyConfig | None = None,
 ) -> APIRouter:
     """Create the `/auth/v1/*` router over AuthService (fail-closed if unconfigured)."""
     router = APIRouter(prefix="/auth/v1", tags=["auth-onboarding"])
@@ -221,6 +236,13 @@ def create_auth_router(
             next_step="phone_verification",
         )
 
+    def _client_ip(
+        request: Request,
+        x_forwarded_for: Annotated[str | None, Header(alias="X-Forwarded-For", include_in_schema=False)] = None,
+    ) -> str | None:
+        peer = request.client.host if request.client is not None else None
+        return extract_client_ip(peer, x_forwarded_for, trusted_proxy_config)
+
     @router.post(
         "/onboarding/phone/request-otp",
         response_model=OtpDispatchResponse,
@@ -230,11 +252,15 @@ def create_auth_router(
         payload: PhoneOtpRequest,
         actor: Annotated[AuthenticatedActor, Depends(_authenticate)],
         svc: Annotated[AuthService, Depends(_require_auth_service)],
+        client_ip: Annotated[str | None, Depends(_client_ip)],
     ) -> OtpDispatchResponse:
         res = svc.request_onboarding_phone_otp(
             account_id=actor.actor_id,
             session_scope=actor.session_scope,
             phone_e164=payload.phone_e164,
+            channel=payload.channel,
+            device_fingerprint=payload.device_fingerprint,
+            client_ip=client_ip,
         )
         if res.outcome is not AuthOutcome.APPLIED:
             raise _auth_error(res.reason)
@@ -243,6 +269,7 @@ def create_auth_router(
             challenge_id=res.challenge_id,
             expires_in_seconds=res.expires_in_seconds,
             otp_length=res.otp_length,
+            channel=(res.channel or "whatsapp"),  # type: ignore[arg-type]
         )
 
     @router.post(
@@ -366,8 +393,14 @@ def create_auth_router(
     def request_signin_otp(
         payload: PhoneOtpRequest,
         svc: Annotated[AuthService, Depends(_require_auth_service)],
+        client_ip: Annotated[str | None, Depends(_client_ip)],
     ) -> OtpDispatchResponse:
-        res = svc.request_signin_otp(phone_e164=payload.phone_e164)
+        res = svc.request_signin_otp(
+            phone_e164=payload.phone_e164,
+            channel=payload.channel,
+            device_fingerprint=payload.device_fingerprint,
+            client_ip=client_ip,
+        )
         if res.outcome is not AuthOutcome.APPLIED:
             raise _auth_error(res.reason)
         assert res.challenge_id
@@ -375,6 +408,7 @@ def create_auth_router(
             challenge_id=res.challenge_id,
             expires_in_seconds=res.expires_in_seconds,
             otp_length=res.otp_length,
+            channel=(res.channel or "whatsapp"),  # type: ignore[arg-type]
         )
 
     @router.post(
@@ -467,6 +501,17 @@ def create_auth_router(
             and actor.declared_age is not None
             and actor.declared_age >= 18
         )
+        dob_summary = (
+            DobCorrectionStatusPayload(
+                request_id=actor.latest_dob_correction.request_id,
+                status=actor.latest_dob_correction.status,  # type: ignore[arg-type]
+                created_at=actor.latest_dob_correction.created_at,
+                reviewed_at=actor.latest_dob_correction.reviewed_at,
+                outcome_message=actor.latest_dob_correction.outcome_message,
+            )
+            if actor.latest_dob_correction is not None
+            else None
+        )
         return AccountStatusResponse(
             account_id=actor.actor_id,
             session_id=actor.session_id,
@@ -479,6 +524,7 @@ def create_auth_router(
             session_scope=actor.session_scope,
             verification_state=actor.verification_status.value,
             access_eligible=eligible,
+            latest_dob_correction=dob_summary,
         )
 
     @router.post(
@@ -551,7 +597,7 @@ def create_auth_router(
         "/account/dob-correction-request",
         status_code=status.HTTP_201_CREATED,
         response_model=DobCorrectionResponse,
-        responses={400: {"model": ErrorEnvelope}, 401: {"model": ErrorEnvelope}, 403: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+        responses={400: {"model": ErrorEnvelope}, 401: {"model": ErrorEnvelope}, 403: {"model": ErrorEnvelope}, 429: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
     )
     def submit_dob_correction_request(
         payload: DobCorrectionRequest,
@@ -622,11 +668,15 @@ def create_auth_router(
         payload: PhoneReplaceOtpRequest,
         actor: Annotated[AuthenticatedActor, Depends(_authenticate)],
         svc: Annotated[AuthService, Depends(_require_auth_service)],
+        client_ip: Annotated[str | None, Depends(_client_ip)],
     ) -> OtpDispatchResponse:
         res = svc.request_phone_replace_otp(
             account_id=actor.actor_id,
             session_scope=actor.session_scope,
             new_phone_e164=payload.new_phone_e164,
+            channel=payload.channel,
+            device_fingerprint=payload.device_fingerprint,
+            client_ip=client_ip,
         )
         if res.outcome is not AuthOutcome.APPLIED:
             raise _auth_error(res.reason)
@@ -635,6 +685,7 @@ def create_auth_router(
             challenge_id=res.challenge_id,
             expires_in_seconds=res.expires_in_seconds,
             otp_length=res.otp_length,
+            channel=(res.channel or "whatsapp"),  # type: ignore[arg-type]
         )
 
     @router.post(
@@ -671,6 +722,7 @@ def create_auth_app(
     *,
     auth_service: AuthService | None = None,
     access_boundary: AccessBoundary | None = None,
+    trusted_proxy_config: TrustedProxyConfig | None = None,
 ) -> FastAPI:
     """Create the standalone FastAPI application matching docs/api/auth-onboarding-openapi.yaml."""
     app = FastAPI(
@@ -708,7 +760,11 @@ def create_auth_app(
         )
 
     app.include_router(
-        create_auth_router(auth_service=auth_service, access_boundary=access_boundary)
+        create_auth_router(
+            auth_service=auth_service,
+            access_boundary=access_boundary,
+            trusted_proxy_config=trusted_proxy_config,
+        )
     )
 
     default_openapi = app.openapi

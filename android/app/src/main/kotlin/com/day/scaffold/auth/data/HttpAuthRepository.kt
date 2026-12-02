@@ -6,6 +6,7 @@ import com.day.scaffold.auth.domain.AuthRepository
 import com.day.scaffold.auth.domain.AuthResult
 import com.day.scaffold.auth.domain.BackupMethod
 import com.day.scaffold.auth.domain.DobCorrectionOutcome
+import com.day.scaffold.auth.domain.DobCorrectionStatusSummary
 import com.day.scaffold.auth.domain.OnboardingStartOutcome
 import com.day.scaffold.auth.domain.OtpDispatchOutcome
 import com.day.scaffold.auth.domain.PhoneReplaceOutcome
@@ -33,6 +34,18 @@ class HttpAuthRepository(
 
     override suspend fun getAccountStatus(): AuthResult<AccountStatus> =
         execute("GET", "/auth/v1/account/status", requireToken = true, payload = null) { body ->
+            val rawDobCorr = body["latest_dob_correction"] as? Map<*, *>
+            @Suppress("UNCHECKED_CAST")
+            val dobMap = rawDobCorr as? Map<String, Any?>
+            val dobSummary = dobMap?.let {
+                DobCorrectionStatusSummary(
+                    requestId = requireString(it, "request_id"),
+                    status = requireString(it, "status"),
+                    createdAt = requireString(it, "created_at"),
+                    reviewedAt = optionalString(it, "reviewed_at"),
+                    outcomeMessage = requireString(it, "outcome_message"),
+                )
+            }
             AccountStatus(
                 accountId = requireString(body, "account_id"),
                 sessionId = optionalString(body, "session_id"),
@@ -44,6 +57,8 @@ class HttpAuthRepository(
                 backupVerified = requireBool(body, "backup_verified"),
                 sessionScope = requireString(body, "session_scope"),
                 accessEligible = requireBool(body, "access_eligible"),
+                verificationState = optionalString(body, "verification_state") ?: "eligible",
+                latestDobCorrection = dobSummary,
             )
         }
 
@@ -98,6 +113,7 @@ class HttpAuthRepository(
                 challengeId = requireString(body, "challenge_id"),
                 expiresInSeconds = requireInt(body, "expires_in_seconds"),
                 otpLength = requireOtpLength(body),
+                channel = optionalString(body, "channel") ?: "whatsapp",
             )
         }
 
@@ -165,6 +181,7 @@ class HttpAuthRepository(
                 challengeId = requireString(body, "challenge_id"),
                 expiresInSeconds = requireInt(body, "expires_in_seconds"),
                 otpLength = requireOtpLength(body),
+                channel = optionalString(body, "channel") ?: "whatsapp",
             )
         }
 
@@ -283,6 +300,7 @@ class HttpAuthRepository(
                 challengeId = requireString(body, "challenge_id"),
                 expiresInSeconds = requireInt(body, "expires_in_seconds"),
                 otpLength = requireOtpLength(body),
+                channel = optionalString(body, "channel") ?: "whatsapp",
             )
         }
 

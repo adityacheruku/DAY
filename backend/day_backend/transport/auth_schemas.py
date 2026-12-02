@@ -31,6 +31,8 @@ class PhoneOtpRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     phone_e164: StrictStr = Field(min_length=6, max_length=20)
+    channel: Literal["whatsapp", "sms"] | None = None
+    device_fingerprint: StrictStr | None = Field(default=None, max_length=256)
 
 
 class OtpDispatchResponse(BaseModel):
@@ -39,6 +41,7 @@ class OtpDispatchResponse(BaseModel):
     challenge_id: str
     expires_in_seconds: int
     otp_length: int
+    channel: Literal["whatsapp", "sms"] = "whatsapp"
 
 
 class PhoneOtpVerifyRequest(BaseModel):
@@ -129,6 +132,16 @@ class SimpleStatusResponse(BaseModel):
     status: str
 
 
+class DobCorrectionStatusPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: str
+    status: Literal["pending", "approved", "rejected"]
+    created_at: datetime
+    reviewed_at: datetime | None = None
+    outcome_message: str
+
+
 class AccountStatusResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -143,6 +156,7 @@ class AccountStatusResponse(BaseModel):
     session_scope: str
     verification_state: str
     access_eligible: bool
+    latest_dob_correction: DobCorrectionStatusPayload | None = None
 
 
 class RevokeSessionRequest(BaseModel):
@@ -207,6 +221,8 @@ class PhoneReplaceOtpRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     new_phone_e164: StrictStr = Field(min_length=6, max_length=20)
+    channel: Literal["whatsapp", "sms"] | None = None
+    device_fingerprint: StrictStr | None = Field(default=None, max_length=256)
 
 
 class PhoneReplaceRequest(BaseModel):

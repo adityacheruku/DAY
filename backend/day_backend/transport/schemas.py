@@ -55,7 +55,7 @@ class OrganizerRequestPayload(BaseModel):
     plan_id: str
     requester_id: str
     requester_name: str
-    requester_age: int
+    requester_age: int | None
     status: Literal["pending", "approved", "declined", "withdrawn"]
     decided_at: datetime | None
     withdrawn_at: datetime | None
@@ -76,7 +76,7 @@ class MeetupSummaryPayload(BaseModel):
     available_seats: int
     derived_status: Literal["upcoming", "past", "cancelled"]
     organizer_name: str
-    organizer_age: int
+    organizer_age: int | None
     version: int
     my_request: RequestRecordPayload | None = None
 

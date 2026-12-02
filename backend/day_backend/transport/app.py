@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from day_backend.adapters.auth_providers import TrustedProxyConfig
 from day_backend.application.auth_services import AuthService
 from day_backend.application.models import (
     MeetupSummaryView,
@@ -90,6 +91,8 @@ def _resolve_actor_public(
         profile = auth_service.resolve_public_profile(actor_id)
         if profile is not None:
             return FixtureActorDisplay(display_name=profile.display_name, age=profile.age)
+        if actor_id not in catalog.actors_by_id:
+            return FixtureActorDisplay(display_name="Unavailable", age=None)
     return catalog.resolve_actor(actor_id)
 
 
@@ -236,6 +239,7 @@ def create_slice_app(
     dev_fixture_router: APIRouter | None = None,
     auth_service: AuthService | None = None,
     include_auth_routes: bool = False,
+    trusted_proxy_config: TrustedProxyConfig | None = None,
 ) -> FastAPI:
     """Create the FastAPI application for the B01 connected vertical slice."""
     app = FastAPI(
@@ -811,7 +815,11 @@ def create_slice_app(
 
     if include_auth_routes or auth_service is not None:
         app.include_router(
-            create_auth_router(auth_service=auth_service, access_boundary=boundary)
+            create_auth_router(
+                auth_service=auth_service,
+                access_boundary=boundary,
+                trusted_proxy_config=trusted_proxy_config,
+            )
         )
 
     if dev_fixture_router is not None:

@@ -34,14 +34,24 @@ from day_backend.application.auth_ports import (
     AuthNotFoundError,
     BackupMethodRecord,
     DobCorrectionRequestRecord,
+    DobReviewAuditEventRecord,
     GoogleIdentity,
     GoogleVerificationError,
     OtpChallengeRecord,
+    OtpDeliveryReceipt,
+    OtpDispatchAmbiguousError,
+    OtpDispatchRecord,
+    OtpDispatchRejectedError,
+    OtpRateLimitedError,
+    OtpUnavailableError,
     RecoveryCodeSetRecord,
+    ReviewerAccountRecord,
+    ReviewerSessionRecord,
     SessionRecord,
 )
 from day_backend.application.auth_services import AuthOutcome, AuthPolicyConfig, AuthService
 from day_backend.application.models import StoredPlan, StoredRequest
+from day_backend.application.review_services import DobReviewService
 from day_backend.application.services import MeetupParticipationService
 from day_backend.domain.request_transitions import RequestStatus
 from day_backend.transport.app import create_slice_app
@@ -52,23 +62,75 @@ from day_backend.transport.auth import (
     VerificationState,
     parse_bearer_token,
 )
+from day_backend.transport.review_app import create_review_router
 
 
-class DeterministicTestSmsProvider:
-    """Dev-only SMS provider capturing dispatched OTPs in memory for local/emulator test harness."""
+class FakeOtpProvider:
+    """Deterministic fake OTP provider supporting WhatsApp/SMS channels, delay, reordering, failure & ambiguity."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self.sent_otps: dict[str, list[str]] = {}
+        self.deliveries: list[dict[str, str | int]] = []
+        self.delayed_queue: list[dict[str, str | int]] = []
+        self.hold_delayed: bool = False
+        self.failure_queue: list[str] = []
 
-    def send_otp(self, *, phone_e164: str, otp_code: str) -> None:
+    def send_otp(
+        self,
+        *,
+        phone_e164: str,
+        otp_code: str,
+        channel: str,
+        challenge_id: str,
+        send_seq: int,
+    ) -> OtpDeliveryReceipt:
         with self._lock:
+            mode = self.failure_queue.pop(0) if self.failure_queue else None
+            if mode == "unavailable":
+                raise OtpUnavailableError(f"Channel '{channel}' unavailable.")
+            if mode == "rate_limited":
+                raise OtpRateLimitedError("Provider rate limit exceeded.")
+            if mode == "rejected":
+                raise OtpDispatchRejectedError("Provider rejected OTP request.")
+            record: dict[str, str | int] = {
+                "phone_e164": phone_e164,
+                "otp_code": otp_code,
+                "channel": channel,
+                "challenge_id": challenge_id,
+                "send_seq": send_seq,
+                "provider_ref": f"fake-{channel}-{challenge_id[:8]}-{send_seq}",
+            }
+            if mode == "ambiguous":
+                # Simulate provider accepting/sending the message before HTTP timeout/lost response.
+                self.sent_otps.setdefault(phone_e164, []).append(otp_code)
+                self.deliveries.append(record)
+                raise OtpDispatchAmbiguousError("Simulated lost provider acknowledgment.")
+            if self.hold_delayed:
+                self.delayed_queue.append(record)
+                return OtpDeliveryReceipt(channel=channel, provider_ref=str(record["provider_ref"]))
             self.sent_otps.setdefault(phone_e164, []).append(otp_code)
+            self.deliveries.append(record)
+            return OtpDeliveryReceipt(channel=channel, provider_ref=str(record["provider_ref"]))
+
+    def flush_delayed(self, *, reverse_order: bool = False) -> list[dict[str, str | int]]:
+        with self._lock:
+            items = list(self.delayed_queue)
+            self.delayed_queue.clear()
+            if reverse_order:
+                items.reverse()
+            for item in items:
+                self.sent_otps.setdefault(str(item["phone_e164"]), []).append(str(item["otp_code"]))
+                self.deliveries.append(item)
+            return items
 
     def latest_otp(self, phone_e164: str) -> str | None:
         with self._lock:
             codes = self.sent_otps.get(phone_e164)
             return codes[-1] if codes else None
+
+
+DeterministicTestSmsProvider = FakeOtpProvider
 
 
 class DevGoogleTokenVerifier:
@@ -125,11 +187,16 @@ class _DevMemoryState:
         self.nonces: dict[str, AuthNonceRecord] = {}
         self.otp_challenges: dict[str, OtpChallengeRecord] = {}
         self.otp_order: list[str] = []
+        self.otp_dispatches: dict[str, OtpDispatchRecord] = {}
         self.recovery_sets: dict[str, RecoveryCodeSetRecord] = {}
         self.recovery_codes: dict[str, list[tuple[str, str, datetime | None]]] = {}
         self.sessions: dict[str, SessionRecord] = {}
         self.rate_limits: dict[tuple[str, datetime], tuple[int, int]] = {}
+        self.abuse_limits: dict[tuple[str, str, datetime], tuple[int, int]] = {}
         self.dob_corrections: list[DobCorrectionRequestRecord] = []
+        self.reviewer_accounts: dict[str, ReviewerAccountRecord] = {}
+        self.reviewer_sessions: dict[str, ReviewerSessionRecord] = {}
+        self.dob_review_audits: list[DobReviewAuditEventRecord] = []
 
     def reset_fixtures(self) -> None:
         now = datetime.now(timezone.utc)
@@ -364,18 +431,36 @@ class _DevMemoryAuthTx:
         self._st.accounts[account_id] = updated
         return updated
 
-    def delete_account_and_resolve_meetups(self, account_id: str) -> bool:
-        if account_id not in self._st.accounts:
-            return False
-        deleted_at = self.read_clock()
+    def apply_account_dob_and_restriction(
+        self,
+        *,
+        account_id: str,
+        declared_dob: date,
+        age_restricted: bool,
+        age_restricted_at: datetime | None,
+        updated_at: datetime,
+    ) -> AccountRecord:
+        acc = self._st.accounts[account_id]
+        updated = replace(
+            acc,
+            declared_dob=declared_dob,
+            age_restricted=age_restricted,
+            age_restricted_at=age_restricted_at,
+            updated_at=updated_at,
+        )
+        self._st.accounts[account_id] = updated
+        return updated
+
+    def resolve_upcoming_meetups_for_account(self, account_id: str) -> None:
+        resolved_at = self.read_clock()
         for pid, plan in list(self._st.plans.items()):
-            if plan.organizer_id == account_id and not plan.cancelled and plan.starts_at > deleted_at:
+            if plan.organizer_id == account_id and not plan.cancelled and plan.starts_at > resolved_at:
                 self._st.plans[pid] = replace(
                     plan,
                     cancelled=True,
-                    cancelled_at=deleted_at,
+                    cancelled_at=resolved_at,
                     version=plan.version + 1,
-                    updated_at=deleted_at,
+                    updated_at=resolved_at,
                 )
         for rid, req in list(self._st.requests.items()):
             if req.requester_id == account_id and req.status in (
@@ -383,24 +468,30 @@ class _DevMemoryAuthTx:
                 RequestStatus.APPROVED,
             ):
                 plan = self._st.plans.get(req.plan_id)
-                if plan is not None and not plan.cancelled and plan.starts_at > deleted_at:
+                if plan is not None and not plan.cancelled and plan.starts_at > resolved_at:
                     self._st.requests[rid] = replace(
                         req,
                         status=RequestStatus.WITHDRAWN,
-                        withdrawn_at=deleted_at,
-                        updated_at=deleted_at,
+                        withdrawn_at=resolved_at,
+                        updated_at=resolved_at,
                     )
                     self._st.plans[req.plan_id] = replace(
                         plan,
                         version=plan.version + 1,
-                        updated_at=deleted_at,
+                        updated_at=resolved_at,
                     )
+
+    def delete_account_and_resolve_meetups(self, account_id: str) -> bool:
+        if account_id not in self._st.accounts:
+            return False
+        self.resolve_upcoming_meetups_for_account(account_id)
         del self._st.accounts[account_id]
         self._st.backups.pop(account_id, None)
         for sub in [k for k, v in self._st.google_links.items() if v[0] == account_id]:
             del self._st.google_links[sub]
         for sid in [k for k, v in self._st.sessions.items() if v.account_id == account_id]:
             del self._st.sessions[sid]
+        self._st.dob_corrections = [d for d in self._st.dob_corrections if d.account_id != account_id]
         return True
 
     def get_backup_method(self, account_id: str) -> BackupMethodRecord | None:
@@ -432,9 +523,17 @@ class _DevMemoryAuthTx:
         self._st.nonces[nonce] = replace(rec, used_at=used_at)
         return True
 
+    def acquire_otp_binding_lock(self, *, phone_hash: str, purpose: str, account_id: str | None) -> None:
+        return None
+
     def invalidate_otp_challenges(self, *, phone_hash: str, purpose: str, invalidated_at: datetime) -> None:
         for cid, ch in list(self._st.otp_challenges.items()):
             if ch.phone_hash == phone_hash and ch.purpose == purpose and ch.used_at is None and ch.invalidated_at is None:
+                self._st.otp_challenges[cid] = replace(ch, invalidated_at=invalidated_at)
+
+    def invalidate_other_account_otp_challenges(self, *, account_id: str, purpose: str, keep_phone_hash: str, invalidated_at: datetime) -> None:
+        for cid, ch in list(self._st.otp_challenges.items()):
+            if ch.account_id == account_id and ch.purpose == purpose and ch.phone_hash != keep_phone_hash and ch.used_at is None and ch.invalidated_at is None:
                 self._st.otp_challenges[cid] = replace(ch, invalidated_at=invalidated_at)
 
     def invalidate_otp_challenge_by_id(self, challenge_id: str, invalidated_at: datetime) -> None:
@@ -442,22 +541,59 @@ class _DevMemoryAuthTx:
         if ch is not None and ch.used_at is None and ch.invalidated_at is None:
             self._st.otp_challenges[challenge_id] = replace(ch, invalidated_at=invalidated_at)
 
-    def insert_otp_challenge(self, *, challenge_id: str, account_id: str | None, phone_hash: str, purpose: str, otp_hash: str, expires_at: datetime, nonce: str) -> OtpChallengeRecord:
-        rec = OtpChallengeRecord(challenge_id, account_id, phone_hash, purpose, otp_hash, expires_at, None, None, 0, nonce)
+    def insert_otp_challenge(
+        self,
+        *,
+        challenge_id: str,
+        account_id: str | None,
+        phone_hash: str,
+        purpose: str,
+        otp_hash: str,
+        expires_at: datetime,
+        nonce: str,
+        key_version: int = 1,
+        channel: str = "whatsapp",
+        resend_count: int = 1,
+        last_sent_at: datetime | None = None,
+    ) -> OtpChallengeRecord:
+        sent_at = last_sent_at or self.read_clock()
+        rec = OtpChallengeRecord(
+            challenge_id, account_id, phone_hash, purpose, otp_hash, expires_at,
+            None, None, 0, nonce, key_version, channel, resend_count, sent_at,
+        )
         self._st.otp_challenges[challenge_id] = rec
         self._st.otp_order.append(challenge_id)
         return rec
 
-    def find_latest_otp_challenge(self, *, phone_hash: str, purpose: str) -> OtpChallengeRecord | None:
+    def find_latest_otp_challenge(self, *, phone_hash: str, purpose: str, account_id: str | None = None, match_account: bool = False) -> OtpChallengeRecord | None:
         for cid in reversed(self._st.otp_order):
             ch = self._st.otp_challenges[cid]
             if ch.phone_hash == phone_hash and ch.purpose == purpose and ch.used_at is None and ch.invalidated_at is None:
+                if match_account and ch.account_id != account_id:
+                    continue
                 return ch
         return None
 
-    def mark_otp_used(self, challenge_id: str, used_at: datetime) -> bool:
+    def find_active_otp_challenge_for_update(self, *, phone_hash: str, purpose: str, account_id: str | None = None, match_account: bool = True) -> OtpChallengeRecord | None:
+        return self.find_latest_otp_challenge(
+            phone_hash=phone_hash, purpose=purpose, account_id=account_id, match_account=match_account
+        )
+
+    def bump_otp_resend(self, *, challenge_id: str, channel: str, sent_at: datetime, expected_resend_count: int) -> OtpChallengeRecord | None:
+        ch = self._st.otp_challenges.get(challenge_id)
+        if ch is None or ch.used_at is not None or ch.invalidated_at is not None or ch.resend_count != expected_resend_count:
+            return None
+        updated = replace(ch, resend_count=ch.resend_count + 1, channel=channel, last_sent_at=sent_at)
+        self._st.otp_challenges[challenge_id] = updated
+        return updated
+
+    def mark_otp_used(self, challenge_id: str, used_at: datetime, *, max_attempts: int | None = None) -> bool:
         ch = self._st.otp_challenges.get(challenge_id)
         if ch is None or ch.used_at is not None or ch.invalidated_at is not None:
+            return False
+        if used_at >= ch.expires_at:
+            return False
+        if max_attempts is not None and ch.attempt_count >= max_attempts:
             return False
         self._st.otp_challenges[challenge_id] = replace(ch, used_at=used_at)
         return True
@@ -467,6 +603,19 @@ class _DevMemoryAuthTx:
         updated = replace(ch, attempt_count=ch.attempt_count + 1)
         self._st.otp_challenges[challenge_id] = updated
         return updated.attempt_count
+
+    def insert_otp_dispatch(self, *, dispatch_id: str, challenge_id: str, channel: str, send_seq: int, status: str, created_at: datetime) -> OtpDispatchRecord:
+        rec = OtpDispatchRecord(dispatch_id, challenge_id, channel, send_seq, status, None, None, created_at, created_at)
+        self._st.otp_dispatches[dispatch_id] = rec
+        return rec
+
+    def update_otp_dispatch_status(self, *, dispatch_id: str, status: str, provider_ref: str | None, error_code: str | None, updated_at: datetime) -> None:
+        rec = self._st.otp_dispatches.get(dispatch_id)
+        if rec is not None:
+            self._st.otp_dispatches[dispatch_id] = replace(rec, status=status, provider_ref=provider_ref, error_code=error_code, updated_at=updated_at)
+
+    def has_sent_or_ambiguous_dispatch(self, challenge_id: str) -> bool:
+        return any(d.challenge_id == challenge_id and d.status in ("sent", "ambiguous") for d in self._st.otp_dispatches.values())
 
     def insert_recovery_code_set(self, *, set_id: str, account_id: str, created_at: datetime) -> RecoveryCodeSetRecord:
         rec = RecoveryCodeSetRecord(set_id, account_id, False, None)
@@ -591,10 +740,102 @@ class _DevMemoryAuthTx:
         self._st.rate_limits[(phone_hash, window_start)] = (d, a)
         return a
 
+    def increment_abuse_counter(self, *, scope_kind: str, scope_key_hash: str, window_start: datetime, kind: str) -> int:
+        d, a = self._st.abuse_limits.get((scope_kind, scope_key_hash, window_start), (0, 0))
+        if kind == "dispatch":
+            d += 1
+            self._st.abuse_limits[(scope_kind, scope_key_hash, window_start)] = (d, a)
+            return d
+        a += 1
+        self._st.abuse_limits[(scope_kind, scope_key_hash, window_start)] = (d, a)
+        return a
+
     def insert_dob_correction_request(self, *, request_id: str, account_id: str, requested_dob: date, reason: str, created_at: datetime) -> DobCorrectionRequestRecord:
         rec = DobCorrectionRequestRecord(request_id, account_id, requested_dob, reason, "pending", created_at)
         self._st.dob_corrections.append(rec)
         return rec
+
+    def find_latest_dob_correction_request(self, account_id: str) -> DobCorrectionRequestRecord | None:
+        matches = [d for d in self._st.dob_corrections if d.account_id == account_id]
+        return sorted(matches, key=lambda d: d.created_at, reverse=True)[0] if matches else None
+
+    def find_dob_correction_request(self, request_id: str) -> DobCorrectionRequestRecord | None:
+        return next((d for d in self._st.dob_corrections if d.request_id == request_id), None)
+
+    def find_dob_correction_request_for_update(self, request_id: str) -> DobCorrectionRequestRecord | None:
+        return self.find_dob_correction_request(request_id)
+
+    def list_dob_correction_requests(self, *, status: str | None = None, limit: int = 50) -> tuple[DobCorrectionRequestRecord, ...]:
+        items = [d for d in self._st.dob_corrections if status is None or d.status == status]
+        items.sort(key=lambda d: d.created_at)
+        return tuple(items[:limit])
+
+    def decide_dob_correction_request(self, *, request_id: str, status: str, reviewed_by: str, reviewed_at: datetime, outcome_reason: str | None, reviewer_note: str | None, previous_dob: date) -> DobCorrectionRequestRecord | None:
+        for i, d in enumerate(self._st.dob_corrections):
+            if d.request_id == request_id and d.status == "pending":
+                updated = replace(
+                    d,
+                    status=status,
+                    reviewed_by=reviewed_by,
+                    reviewed_at=reviewed_at,
+                    outcome_reason=outcome_reason,
+                    reviewer_note=reviewer_note,
+                    previous_dob=previous_dob,
+                )
+                self._st.dob_corrections[i] = updated
+                return updated
+        return None
+
+    def purge_closed_dob_review_notes(self, *, cutoff: datetime) -> int:
+        count = 0
+        for i, d in enumerate(self._st.dob_corrections):
+            if d.status != "pending" and d.reviewed_at is not None and d.reviewed_at < cutoff:
+                self._st.dob_corrections[i] = replace(d, reviewer_note=None, reason="[redacted after retention window]")
+                count += 1
+        return count
+
+    def insert_reviewer_account(self, *, reviewer_id: str, reviewer_label: str, created_at: datetime) -> ReviewerAccountRecord:
+        rec = ReviewerAccountRecord(reviewer_id, reviewer_label, True, created_at, None)
+        self._st.reviewer_accounts[reviewer_id] = rec
+        return rec
+
+    def find_reviewer_account(self, reviewer_id: str) -> ReviewerAccountRecord | None:
+        return self._st.reviewer_accounts.get(reviewer_id)
+
+    def revoke_reviewer_account(self, reviewer_id: str, revoked_at: datetime) -> bool:
+        rec = self._st.reviewer_accounts.get(reviewer_id)
+        if rec is None or not rec.active:
+            return False
+        self._st.reviewer_accounts[reviewer_id] = replace(rec, active=False, revoked_at=revoked_at)
+        for sid, sess in list(self._st.reviewer_sessions.items()):
+            if sess.reviewer_id == reviewer_id and sess.revoked_at is None:
+                self._st.reviewer_sessions[sid] = replace(sess, revoked_at=revoked_at)
+        return True
+
+    def insert_reviewer_session(self, *, session_id: str, reviewer_id: str, token_hash: str, created_at: datetime, expires_at: datetime) -> ReviewerSessionRecord:
+        rec = ReviewerSessionRecord(session_id, reviewer_id, token_hash, created_at, expires_at, None)
+        self._st.reviewer_sessions[session_id] = rec
+        return rec
+
+    def find_reviewer_session_by_token_hash(self, token_hash: str) -> ReviewerSessionRecord | None:
+        return next((s for s in self._st.reviewer_sessions.values() if s.token_hash == token_hash), None)
+
+    def revoke_reviewer_session(self, session_id: str, revoked_at: datetime) -> bool:
+        s = self._st.reviewer_sessions.get(session_id)
+        if s is None or s.revoked_at is not None:
+            return False
+        self._st.reviewer_sessions[session_id] = replace(s, revoked_at=revoked_at)
+        return True
+
+    def insert_dob_review_audit_event(self, *, event_id: str, request_id: str | None, reviewer_id: str, action: str, occurred_at: datetime) -> DobReviewAuditEventRecord:
+        ev = DobReviewAuditEventRecord(event_id, request_id, reviewer_id, action, occurred_at)
+        self._st.dob_review_audits.append(ev)
+        return ev
+
+    def list_dob_review_audit_events(self, *, request_id: str | None = None, limit: int = 100) -> tuple[DobReviewAuditEventRecord, ...]:
+        items = [e for e in self._st.dob_review_audits if request_id is None or e.request_id == request_id]
+        items.sort(key=lambda e: e.occurred_at, reverse=True)
+        return tuple(items[:limit])
 
 
 class _DevMemoryAuthUoW:
@@ -645,13 +886,21 @@ DEV_AUTH_POLICY = AuthPolicyConfig(
     otp_rate_window_seconds=3600,
     session_ttl_days=90,
     nonce_ttl_seconds=300,
+    otp_resend_cooldown_seconds=45,
+    otp_max_sends_per_challenge=4,
+    otp_max_dispatch_per_ip_window=20,
+    otp_max_dispatch_per_device_window=10,
+    dob_correction_cooldown_days=30,
+    dob_review_note_retention_days=90,
+    default_otp_channel="whatsapp",
+    sms_fallback_enabled=False,
 )
 
 
 def _build_dev_app(*, dsn: str | None, in_memory: bool, session_file: Path | None):
     actors = build_dev_actors()
     dev_router = APIRouter(prefix="/dev-only", tags=["dev-only-fixture"])
-    sms_provider = DeterministicTestSmsProvider()
+    otp_provider = FakeOtpProvider()
     google_verifier = DevGoogleTokenVerifier()
     dev_pepper = os.environ.get(
         "DAY_DEV_AUTH_PEPPER", "dev-only-local-test-pepper-not-for-prod"
@@ -661,12 +910,18 @@ def _build_dev_app(*, dsn: str | None, in_memory: bool, session_file: Path | Non
         mem_state = _DevMemoryState()
         mem_state.reset_fixtures()
         service = MeetupParticipationService(_DevMemoryUoW(mem_state))
+        auth_uow = _DevMemoryAuthUoW(mem_state)
         auth_service = AuthService(
-            _DevMemoryAuthUoW(mem_state),
+            auth_uow,
             secret_pepper=dev_pepper,
             policy=DEV_AUTH_POLICY,
-            sms_provider=sms_provider,
+            otp_provider=otp_provider,
             google_verifier=google_verifier,
+        )
+        review_service = DobReviewService(
+            auth_uow,
+            secret_pepper=dev_pepper,
+            policy=DEV_AUTH_POLICY,
         )
 
         @dev_router.post("/fixtures/reset")
@@ -715,17 +970,23 @@ def _build_dev_app(*, dsn: str | None, in_memory: bool, session_file: Path | Non
                         capacity=cap,
                     )
         service = MeetupParticipationService(PostgresMeetupUnitOfWork(connect))
+        pg_auth_uow = PgAuthUnitOfWork(connect)
         auth_service = AuthService(
-            PgAuthUnitOfWork(connect),
+            pg_auth_uow,
             secret_pepper=dev_pepper,
             policy=DEV_AUTH_POLICY,
-            sms_provider=sms_provider,
+            otp_provider=otp_provider,
             google_verifier=google_verifier,
+        )
+        review_service = DobReviewService(
+            pg_auth_uow,
+            secret_pepper=dev_pepper,
+            policy=DEV_AUTH_POLICY,
         )
 
     @dev_router.get("/auth/latest-otp")
     def read_dev_latest_otp(phone_e164: str) -> dict[str, str | None]:
-        return {"otp_code": sms_provider.latest_otp(phone_e164)}
+        return {"otp_code": otp_provider.latest_otp(phone_e164)}
 
     auth = CompositeDevBoundary(actors, auth_service)
 
@@ -742,13 +1003,15 @@ def _build_dev_app(*, dsn: str | None, in_memory: bool, session_file: Path | Non
             encoding="utf-8",
         )
 
-    return create_slice_app(
+    app = create_slice_app(
         service=service,
         access_boundary=auth,
         auth_service=auth_service,
         include_auth_routes=True,
         dev_fixture_router=dev_router,
     )
+    app.include_router(create_review_router(review_service=review_service))
+    return app
 
 
 def main(argv: list[str] | None = None) -> int:

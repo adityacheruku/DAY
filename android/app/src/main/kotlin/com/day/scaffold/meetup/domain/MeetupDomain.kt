@@ -32,6 +32,7 @@ enum class AccessGateReason {
     UNAUTHENTICATED,
     MOBILE_VERIFICATION_REQUIRED,
     ADULT_DECLARATION_REQUIRED,
+    AGE_RESTRICTED,
     VERIFICATION_UNCERTAIN,
 }
 
@@ -45,7 +46,7 @@ data class MeetupSummary(
     val placesAvailable: Int,
     val derivedLifecycle: DerivedPlanLifecycle,
     val organizerName: String,
-    val organizerAge: Int,
+    val organizerAge: Int?,
     val version: Long,
     val myRequestId: String?,
     val status: ParticipationStatus,
@@ -58,7 +59,7 @@ data class MeetupSummary(
         }
 
     val organizerSummary: String
-        get() = "$organizerName, $organizerAge"
+        get() = if (organizerAge != null) "$organizerName, $organizerAge" else organizerName
 
     val isClosed: Boolean
         get() = derivedLifecycle != DerivedPlanLifecycle.UPCOMING

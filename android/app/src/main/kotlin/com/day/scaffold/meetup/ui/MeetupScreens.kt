@@ -84,6 +84,7 @@ fun ConnectedMeetupApp(
     onCheckLatestStatus: (String) -> Unit,
     onExitApp: () -> Unit,
     onUnauthenticatedSession: (() -> Unit)? = null,
+    onAgeRestrictedSession: (() -> Unit)? = null,
     onOpenDobCorrection: (() -> Unit)? = null,
     onOpenSessionManagement: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
@@ -108,6 +109,10 @@ fun ConnectedMeetupApp(
         if (blocked.reason == AccessGateReason.UNAUTHENTICATED && onUnauthenticatedSession != null) {
             androidx.compose.runtime.LaunchedEffect(blocked) {
                 onUnauthenticatedSession()
+            }
+        } else if (blocked.reason == AccessGateReason.AGE_RESTRICTED && onAgeRestrictedSession != null) {
+            androidx.compose.runtime.LaunchedEffect(blocked) {
+                onAgeRestrictedSession()
             }
         }
         AccessBlockedScreen(
@@ -195,6 +200,7 @@ fun AccessBlockedScreen(
         AccessGateReason.VERIFICATION_UNCERTAIN -> "Verification needs review"
         AccessGateReason.MOBILE_VERIFICATION_REQUIRED -> "Mobile verification required"
         AccessGateReason.ADULT_DECLARATION_REQUIRED -> "18+ confirmation required"
+        AccessGateReason.AGE_RESTRICTED -> "18+ meetups unavailable"
         AccessGateReason.UNAUTHENTICATED -> "Sign-in required"
         AccessGateReason.UNCONFIGURED_AUTH -> "Day"
     }
