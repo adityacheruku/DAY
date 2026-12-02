@@ -48,9 +48,13 @@ class MeetupController(
     profileName: String = "Aarav Mehta",
     profileAge: Int = 28,
     private val unresolvedStore: UnresolvedWithdrawalStore = InMemoryUnresolvedWithdrawalStore(),
+    accountId: String? = null,
 ) {
+    @Volatile
+    private var currentAccountId: String? = accountId
     private val seqGenerator = AtomicLong(0L)
     private val orderLock = Any()
+    private var accountEpoch = 0L
     private var latestListSeq = 0L
     private var latestAccessSeq = 0L
     private val latestPlanSeq = hashMapOf<String, Long>()
@@ -60,13 +64,48 @@ class MeetupController(
     )
     val uiState: StateFlow<MeetupUiState> = _uiState.asStateFlow()
 
+    fun setAuthenticatedAccount(accountId: String?, profileName: String, profileAge: Int) {
+        synchronized(orderLock) {
+            if (accountId != currentAccountId) {
+                // PR22-R2: Advance account epoch when switching accounts so in-flight responses
+                // from the prior account cannot enter the next account's state.
+                accountEpoch += 1L
+                latestListSeq = 0L
+                latestAccessSeq = 0L
+                latestPlanSeq.clear()
+                currentAccountId = accountId
+            }
+        }
+        _uiState.update {
+            it.copy(
+                profileName = profileName,
+                profileAge = profileAge,
+                accessBlocked = null,
+            )
+        }
+    }
+
+    fun resetForSignedOutAccount() {
+        synchronized(orderLock) {
+            currentAccountId = null
+            accountEpoch += 1L
+            latestListSeq = 0L
+            latestAccessSeq = 0L
+            latestPlanSeq.clear()
+        }
+        // Never calls unresolvedStore.clearAll() — preserves per-account durable guards!
+        _uiState.update {
+            MeetupUiState(isLoading = false)
+        }
+    }
+
     fun loadMeetups() {
-        val seq = nextListSeq()
+        val (epoch, accountSnapshot, seq) = nextListOperation()
         _uiState.update { it.copy(isLoading = true, offlineError = null, actionBanner = null) }
         scope.launch {
             when (val res = repository.fetchMeetups()) {
-                is MeetupResult.Success -> applyFetchedList(seq, res.value)
-                is MeetupResult.Failure -> applyListFailure(seq, res.error)
+                is MeetupResult.Success -> applyFetchedList(epoch, accountSnapshot, seq, res.value)
+                is MeetupResult.Failure -> applyListFailure(epoch, seq, res.error)
             }
         }
     }
@@ -83,7 +122,7 @@ class MeetupController(
     }
 
     fun openMeetup(planId: String) {
-        val seq = nextPlanSeq(planId)
+        val (epoch, accountSnapshot, seq) = nextPlanOperation(planId)
         _uiState.update {
             it.copy(
                 activeMeetupId = planId,
@@ -93,8 +132,20 @@ class MeetupController(
         }
         scope.launch {
             when (val res = repository.fetchMeetupDetail(planId)) {
-                is MeetupResult.Success -> mergeUpdatedMeetup(seq, res.value, clearSubmitting = false)
-                is MeetupResult.Failure -> applyDetailOrMutationFailure(seq, planId, res.error, clearSubmitting = false)
+                is MeetupResult.Success -> mergeUpdatedMeetup(
+                    epoch,
+                    accountSnapshot,
+                    seq,
+                    res.value,
+                    clearSubmitting = false,
+                )
+                is MeetupResult.Failure -> applyDetailOrMutationFailure(
+                    epoch,
+                    seq,
+                    planId,
+                    res.error,
+                    clearSubmitting = false,
+                )
             }
         }
     }
@@ -124,15 +175,21 @@ class MeetupController(
         val target = current.meetups.firstOrNull { it.planId == planId } ?: return
         if (target.status != ParticipationStatus.NO_REQUEST || target.isClosed) return
 
-        val seq = nextPlanSeq(planId)
+        val (epoch, accountSnapshot, seq) = nextPlanOperation(planId)
         _uiState.update { it.copy(isSubmittingAction = true, actionBanner = null) }
         scope.launch {
             when (val res = repository.expressInterest(planId)) {
-                is MeetupResult.Success -> mergeUpdatedMeetup(seq, res.value, clearSubmitting = true)
+                is MeetupResult.Success -> mergeUpdatedMeetup(
+                    epoch,
+                    accountSnapshot,
+                    seq,
+                    res.value,
+                    clearSubmitting = true,
+                )
                 is MeetupResult.Failure -> {
-                    applyDetailOrMutationFailure(seq, planId, res.error, clearSubmitting = true)
+                    applyDetailOrMutationFailure(epoch, seq, planId, res.error, clearSubmitting = true)
                     if (res.error is MeetupFailure.Conflict || res.error is MeetupFailure.Stale) {
-                        refreshSilentlyIfCurrent(planId, seq)
+                        refreshSilentlyIfCurrent(planId, epoch, seq)
                     }
                 }
             }
@@ -162,8 +219,12 @@ class MeetupController(
             return
         }
         val requestId = target.myRequestId
-        val opKey = unresolvedWithdrawalKey(planId, requestId)
-        val alreadyPersistedUnresolved = opKey in unresolvedStore.unresolvedKeys()
+        val accountSnapshot = synchronized(orderLock) { currentAccountId }
+        val scopedKey = unresolvedWithdrawalKey(planId, requestId, accountSnapshot)
+        val legacyKey = requestId?.let { unresolvedWithdrawalKey(planId, it, null) }
+        val persistedKeys = unresolvedStore.unresolvedKeys()
+        val alreadyPersistedUnresolved = scopedKey in persistedKeys ||
+            (legacyKey != null && legacyKey in persistedKeys)
         if (state.isSubmittingAction ||
             target.hasUnresolvedWithdrawal ||
             alreadyPersistedUnresolved ||
@@ -177,7 +238,7 @@ class MeetupController(
 
         // Persist unresolved safety before dispatching so process loss cannot authorize retry.
         try {
-            unresolvedStore.markUnresolved(opKey)
+            unresolvedStore.markUnresolved(scopedKey)
         } catch (_: Exception) {
             _uiState.update {
                 it.copy(
@@ -188,7 +249,7 @@ class MeetupController(
             }
             return
         }
-        val seq = nextPlanSeq(planId)
+        val (epoch, opAccount, seq) = nextPlanOperation(planId)
         _uiState.update { prev ->
             prev.copy(
                 showWithdrawConfirmation = false,
@@ -210,27 +271,36 @@ class MeetupController(
 
         scope.launch {
             when (val res = repository.withdrawRequest(planId, requestId)) {
-                is MeetupResult.Success -> mergeUpdatedMeetup(seq, res.value, clearSubmitting = true)
+                is MeetupResult.Success -> mergeUpdatedMeetup(
+                    epoch,
+                    opAccount,
+                    seq,
+                    res.value,
+                    clearSubmitting = true,
+                )
                 is MeetupResult.Failure -> {
                     when (val err = res.error) {
                         is MeetupFailure.CommitUncertain,
                         is MeetupFailure.Offline,
                         is MeetupFailure.Contention,
                         is MeetupFailure.Validation -> {
-                            updateOnUnresolvedWithdrawalFailure(seq, planId)
+                            updateOnUnresolvedWithdrawalFailure(epoch, seq, planId)
                         }
                         is MeetupFailure.Conflict, is MeetupFailure.Stale, is MeetupFailure.NotFound -> {
                             val clearGuard = err is MeetupFailure.NotFound ||
                                 (err is MeetupFailure.Conflict &&
                                     (err.code == "closed" || err.code == "invalid_transition"))
                             if (clearGuard) {
-                                unresolvedStore.clear(opKey)
+                                unresolvedStore.clear(scopedKey)
+                                if (legacyKey != null) {
+                                    unresolvedStore.clear(legacyKey)
+                                }
                             }
-                            applyDetailOrMutationFailure(seq, planId, err, clearSubmitting = true)
-                            refreshSilentlyIfCurrent(planId, seq)
+                            applyDetailOrMutationFailure(epoch, seq, planId, err, clearSubmitting = true)
+                            refreshSilentlyIfCurrent(planId, epoch, seq)
                         }
                         is MeetupFailure.AuthBlocked -> {
-                            applyAuthFailure(seq, err, clearLoading = false, clearSubmitting = true)
+                            applyAuthFailure(epoch, seq, err, clearLoading = false, clearSubmitting = true)
                         }
                     }
                 }
@@ -243,7 +313,7 @@ class MeetupController(
         val target = state.meetups.firstOrNull { it.planId == planId } ?: return
         if (state.isSubmittingAction || !target.hasUnresolvedWithdrawal) return
 
-        val seq = nextPlanSeq(planId)
+        val (epoch, accountSnapshot, seq) = nextPlanOperation(planId)
         _uiState.update { prev ->
             prev.copy(
                 isSubmittingAction = true,
@@ -261,15 +331,16 @@ class MeetupController(
         scope.launch {
             when (val res = repository.checkLatestRequestStatus(planId)) {
                 is MeetupResult.Success -> {
-                    mergeUpdatedMeetup(seq, res.value, clearSubmitting = true)
+                    mergeUpdatedMeetup(epoch, accountSnapshot, seq, res.value, clearSubmitting = true)
                 }
                 is MeetupResult.Failure -> {
                     when (val err = res.error) {
                         is MeetupFailure.AuthBlocked -> {
-                            applyAuthFailure(seq, err, clearLoading = false, clearSubmitting = true)
+                            applyAuthFailure(epoch, seq, err, clearLoading = false, clearSubmitting = true)
                         }
                         else -> {
                             updateOnUnresolvedWithdrawalFailure(
+                                epoch = epoch,
                                 seq = seq,
                                 planId = planId,
                                 banner = when (err) {
@@ -287,51 +358,73 @@ class MeetupController(
     }
 
     private fun updateOnUnresolvedWithdrawalFailure(
+        epoch: Long,
         seq: Long,
         planId: String,
         banner: String? = null,
     ) {
         synchronized(orderLock) {
+            if (epoch != accountEpoch) return
             if (!isPlanSeqCurrentLocked(planId, seq)) {
                 _uiState.update { it.copy(isSubmittingAction = false) }
                 return
             }
-        }
-        _uiState.update { prev ->
-            prev.copy(
-                isSubmittingAction = false,
-                actionBanner = banner ?: prev.actionBanner,
-                unresolvedPlanIds = prev.unresolvedPlanIds + planId,
-                meetups = prev.meetups.map { item ->
-                    if (item.planId == planId && !isTerminalStatus(item.status)) {
-                        item.copy(
-                            status = ParticipationStatus.UNKNOWN_RESULT,
-                            hasUnresolvedWithdrawal = true,
-                        )
-                    } else {
-                        item
-                    }
-                },
-            )
+            _uiState.update { prev ->
+                prev.copy(
+                    isSubmittingAction = false,
+                    actionBanner = banner ?: prev.actionBanner,
+                    unresolvedPlanIds = prev.unresolvedPlanIds + planId,
+                    meetups = prev.meetups.map { item ->
+                        if (item.planId == planId && !isTerminalStatus(item.status)) {
+                            item.copy(
+                                status = ParticipationStatus.UNKNOWN_RESULT,
+                                hasUnresolvedWithdrawal = true,
+                            )
+                        } else {
+                            item
+                        }
+                    },
+                )
+            }
         }
     }
 
-    private suspend fun refreshSilentlyIfCurrent(planId: String, expectedPriorSeq: Long) {
-        val isStillCurrent = synchronized(orderLock) {
-            (latestPlanSeq[planId] ?: 0L) <= expectedPriorSeq
-        }
-        if (!isStillCurrent) return
-        val refreshSeq = nextPlanSeq(planId)
+    private suspend fun refreshSilentlyIfCurrent(
+        planId: String,
+        expectedEpoch: Long,
+        expectedPriorSeq: Long,
+    ) {
+        val snapshot = synchronized(orderLock) {
+            if (expectedEpoch != accountEpoch || (latestPlanSeq[planId] ?: 0L) > expectedPriorSeq) {
+                null
+            } else {
+                val refreshSeq = seqGenerator.incrementAndGet()
+                latestPlanSeq[planId] = refreshSeq
+                Triple(expectedEpoch, currentAccountId, refreshSeq)
+            }
+        } ?: return
+        val (epoch, accountSnapshot, refreshSeq) = snapshot
         when (val res = repository.fetchMeetupDetail(planId)) {
-            is MeetupResult.Success -> mergeUpdatedMeetup(refreshSeq, res.value, clearSubmitting = false)
+            is MeetupResult.Success -> mergeUpdatedMeetup(
+                epoch,
+                accountSnapshot,
+                refreshSeq,
+                res.value,
+                clearSubmitting = false,
+            )
             is MeetupResult.Failure -> Unit
         }
     }
 
-    private fun applyFetchedList(seq: Long, fetched: List<MeetupSummary>) {
+    private fun applyFetchedList(
+        epoch: Long,
+        accountSnapshot: String?,
+        seq: Long,
+        fetched: List<MeetupSummary>,
+    ) {
         val persistedKeys = unresolvedStore.unresolvedKeys()
         synchronized(orderLock) {
-            if (seq < latestListSeq) {
+            if (epoch != accountEpoch || seq < latestListSeq) {
                 return
             }
             val allowClearAuth = if (seq >= latestAccessSeq) {
@@ -350,7 +443,7 @@ class MeetupController(
                         if (existing.hasUnresolvedWithdrawal) nextUnresolved.add(existing.planId)
                         existing
                     } else {
-                        val resolved = reconcileWithStore(incoming, persistedKeys)
+                        val resolved = reconcileWithStore(incoming, accountSnapshot, persistedKeys)
                         if (resolved.hasUnresolvedWithdrawal) nextUnresolved.add(resolved.planId)
                         resolved
                     }
@@ -367,9 +460,18 @@ class MeetupController(
         }
     }
 
-    private fun mergeUpdatedMeetup(seq: Long, item: MeetupSummary, clearSubmitting: Boolean) {
+    private fun mergeUpdatedMeetup(
+        epoch: Long,
+        accountSnapshot: String?,
+        seq: Long,
+        item: MeetupSummary,
+        clearSubmitting: Boolean,
+    ) {
         val persistedKeys = unresolvedStore.unresolvedKeys()
         synchronized(orderLock) {
+            if (epoch != accountEpoch) {
+                return
+            }
             val allowClearAuth = if (seq >= latestAccessSeq) {
                 latestAccessSeq = seq
                 true
@@ -386,7 +488,7 @@ class MeetupController(
                         accessBlocked = if (allowClearAuth) null else prev.accessBlocked,
                     )
                 }
-                val mergedItem = reconcileWithStore(item, persistedKeys)
+                val mergedItem = reconcileWithStore(item, accountSnapshot, persistedKeys)
                 val nextUnresolved = prev.unresolvedPlanIds.toMutableSet()
                 if (mergedItem.hasUnresolvedWithdrawal) {
                     nextUnresolved.add(mergedItem.planId)
@@ -411,13 +513,14 @@ class MeetupController(
         }
     }
 
-    private fun applyListFailure(seq: Long, failure: MeetupFailure) {
+    private fun applyListFailure(epoch: Long, seq: Long, failure: MeetupFailure) {
         if (failure is MeetupFailure.AuthBlocked) {
-            applyAuthFailure(seq, failure, clearLoading = seq >= currentListSeq(), clearSubmitting = false)
+            val clearLoading = synchronized(orderLock) { epoch == accountEpoch && seq >= latestListSeq }
+            applyAuthFailure(epoch, seq, failure, clearLoading = clearLoading, clearSubmitting = false)
             return
         }
         synchronized(orderLock) {
-            if (seq < latestListSeq) return
+            if (epoch != accountEpoch || seq < latestListSeq) return
             _uiState.update { prev ->
                 when (failure) {
                     is MeetupFailure.Offline -> prev.copy(isLoading = false, offlineError = failure.message)
@@ -434,16 +537,18 @@ class MeetupController(
     }
 
     private fun applyDetailOrMutationFailure(
+        epoch: Long,
         seq: Long,
         planId: String,
         failure: MeetupFailure,
         clearSubmitting: Boolean,
     ) {
         if (failure is MeetupFailure.AuthBlocked) {
-            applyAuthFailure(seq, failure, clearLoading = false, clearSubmitting = clearSubmitting)
+            applyAuthFailure(epoch, seq, failure, clearLoading = false, clearSubmitting = clearSubmitting)
             return
         }
         synchronized(orderLock) {
+            if (epoch != accountEpoch) return
             if (!isPlanSeqCurrentLocked(planId, seq)) {
                 if (clearSubmitting) {
                     _uiState.update { it.copy(isSubmittingAction = false) }
@@ -478,12 +583,14 @@ class MeetupController(
     }
 
     private fun applyAuthFailure(
+        epoch: Long,
         seq: Long,
         failure: MeetupFailure.AuthBlocked,
         clearLoading: Boolean,
         clearSubmitting: Boolean,
     ) {
         synchronized(orderLock) {
+            if (epoch != accountEpoch) return
             val allowUpdateAuth = if (seq >= latestAccessSeq) {
                 latestAccessSeq = seq
                 true
@@ -502,15 +609,21 @@ class MeetupController(
 
     private fun reconcileWithStore(
         item: MeetupSummary,
+        accountSnapshot: String?,
         persistedKeys: Set<String>,
     ): MeetupSummary {
-        val opKey = unresolvedWithdrawalKey(item.planId, item.myRequestId)
+        val scopedKey = unresolvedWithdrawalKey(item.planId, item.myRequestId, accountSnapshot)
+        val legacyKey = item.myRequestId?.let { unresolvedWithdrawalKey(item.planId, it, null) }
         val isTerminal = isTerminalStatus(item.status)
         if (isTerminal) {
-            unresolvedStore.clear(opKey)
+            unresolvedStore.clear(scopedKey)
+            if (legacyKey != null) {
+                unresolvedStore.clear(legacyKey)
+            }
             return item.copy(hasUnresolvedWithdrawal = false)
         }
-        val unresolved = item.myRequestId != null && (opKey in persistedKeys)
+        val unresolved = item.myRequestId != null &&
+            (scopedKey in persistedKeys || (legacyKey != null && legacyKey in persistedKeys))
         return item.copy(hasUnresolvedWithdrawal = unresolved)
     }
 
@@ -523,19 +636,17 @@ class MeetupController(
     private fun isTerminalStatus(status: ParticipationStatus): Boolean =
         status == ParticipationStatus.WITHDRAWN || status == ParticipationStatus.DECLINED
 
-    private fun nextListSeq(): Long = synchronized(orderLock) {
+    private fun nextListOperation(): Triple<Long, String?, Long> = synchronized(orderLock) {
         val seq = seqGenerator.incrementAndGet()
         latestListSeq = seq
-        seq
+        Triple(accountEpoch, currentAccountId, seq)
     }
 
-    private fun nextPlanSeq(planId: String): Long = synchronized(orderLock) {
+    private fun nextPlanOperation(planId: String): Triple<Long, String?, Long> = synchronized(orderLock) {
         val seq = seqGenerator.incrementAndGet()
         latestPlanSeq[planId] = seq
-        seq
+        Triple(accountEpoch, currentAccountId, seq)
     }
-
-    private fun currentListSeq(): Long = synchronized(orderLock) { latestListSeq }
 
     private fun isPlanSeqCurrentLocked(planId: String, seq: Long): Boolean =
         seq >= (latestPlanSeq[planId] ?: 0L)

@@ -31,7 +31,10 @@ class CommitUncertainError(PersistenceError):
 
 
 class MeetupTransaction(Protocol):
-    """Locked write unit-of-work contract preserving plan-before-request order."""
+    """Locked write unit-of-work contract preserving account-before-plan-before-request order."""
+
+    def lock_active_account(self, account_id: str) -> bool:
+        """Acquire a shared row lock on the active account before locking plans; return True if present."""
 
     def lock_plan(self, plan_id: str) -> StoredPlan | None:
         """Acquire the plan row lock first and return authoritative state."""

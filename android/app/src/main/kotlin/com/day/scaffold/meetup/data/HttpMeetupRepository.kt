@@ -186,6 +186,7 @@ class HttpMeetupRepository(
                     "verification_uncertain" -> AccessGateReason.VERIFICATION_UNCERTAIN
                     "mobile_verification_required" -> AccessGateReason.MOBILE_VERIFICATION_REQUIRED
                     "adult_declaration_required" -> AccessGateReason.ADULT_DECLARATION_REQUIRED
+                    "age_restricted" -> AccessGateReason.AGE_RESTRICTED
                     else -> return MeetupFailure.Conflict(code, message)
                 }
                 MeetupFailure.AuthBlocked(
@@ -262,7 +263,7 @@ class HttpMeetupRepository(
             placesAvailable = requireInt(raw, "available_seats"),
             derivedLifecycle = derived,
             organizerName = requireString(raw, "organizer_name"),
-            organizerAge = requireInt(raw, "organizer_age"),
+            organizerAge = optionalInt(raw, "organizer_age"),
             version = requireVersion(raw, "version"),
             myRequestId = parsedReq?.first,
             status = parsedReq?.second ?: ParticipationStatus.NO_REQUEST,
@@ -354,6 +355,19 @@ class HttpMeetupRepository(
         }
         if (version < 1) throw MalformedResponseException("invalid version '$key'")
         return version
+    }
+
+    private fun optionalInt(map: Map<String, Any?>, key: String): Int? {
+        val value = map[key] ?: return null
+        val num = when (value) {
+            is Int -> value.toLong()
+            is Long -> value
+            else -> throw MalformedResponseException("invalid optional integer '$key'")
+        }
+        if (num < Int.MIN_VALUE || num > Int.MAX_VALUE) {
+            throw MalformedResponseException("out-of-range integer '$key'")
+        }
+        return num.toInt()
     }
 
     private fun requireInt(map: Map<String, Any?>, key: String): Int {

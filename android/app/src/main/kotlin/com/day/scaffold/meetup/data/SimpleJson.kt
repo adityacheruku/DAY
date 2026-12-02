@@ -149,5 +149,51 @@ internal class SimpleJsonParser(private val input: String) {
             }
             return parsed
         }
+
+        fun encodeObject(entries: Map<String, Any?>): String {
+            val sb = StringBuilder()
+            sb.append('{')
+            var first = true
+            for ((k, v) in entries) {
+                if (!first) sb.append(',')
+                first = false
+                encodeString(sb, k)
+                sb.append(':')
+                encodeValue(sb, v)
+            }
+            sb.append('}')
+            return sb.toString()
+        }
+
+        private fun encodeValue(sb: StringBuilder, value: Any?) {
+            when (value) {
+                null -> sb.append("null")
+                is Boolean -> sb.append(if (value) "true" else "false")
+                is Int, is Long -> sb.append(value.toString())
+                is String -> encodeString(sb, value)
+                else -> encodeString(sb, value.toString())
+            }
+        }
+
+        private fun encodeString(sb: StringBuilder, raw: String) {
+            sb.append('"')
+            for (ch in raw) {
+                when (ch) {
+                    '"' -> sb.append("\\\"")
+                    '\\' -> sb.append("\\\\")
+                    '\b' -> sb.append("\\b")
+                    '\u000C' -> sb.append("\\f")
+                    '\n' -> sb.append("\\n")
+                    '\r' -> sb.append("\\r")
+                    '\t' -> sb.append("\\t")
+                    else -> if (ch.code < 0x20) {
+                        sb.append("\\u%04x".format(ch.code))
+                    } else {
+                        sb.append(ch)
+                    }
+                }
+            }
+            sb.append('"')
+        }
     }
 }

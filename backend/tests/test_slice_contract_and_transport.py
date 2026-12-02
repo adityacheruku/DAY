@@ -59,6 +59,9 @@ class _Tx:
         self._requests = dict(st.requests)
         self._wrote = False
 
+    def lock_active_account(self, account_id: str) -> bool:
+        return False
+
     def lock_plan(self, plan_id: str) -> StoredPlan | None:
         if self._st.fail_on_lock is not None:
             raise self._st.fail_on_lock

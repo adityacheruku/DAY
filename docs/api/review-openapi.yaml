@@ -1,0 +1,431 @@
+openapi: 3.1.0
+info:
+  title: Day Restricted DOB Review API
+  description: Restricted manual DOB correction queue and access-controlled audit API.
+  version: 0.1.0
+paths:
+  /review/v1/dob-corrections:
+    get:
+      tags:
+      - dob-review
+      summary: List Dob Corrections
+      operationId: list_dob_corrections_review_v1_dob_corrections_get
+      security:
+      - ReviewerBearerAuth: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          enum:
+          - pending
+          - approved
+          - rejected
+          - all
+          type: string
+          default: pending
+          title: Status
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewerQueueResponse'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /review/v1/dob-corrections/{request_id}:
+    get:
+      tags:
+      - dob-review
+      summary: Get Dob Correction Detail
+      operationId: get_dob_correction_detail_review_v1_dob_corrections__request_id__get
+      security:
+      - ReviewerBearerAuth: []
+      parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Request Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewerDobCorrectionItem'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Not Found
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /review/v1/dob-corrections/{request_id}/decide:
+    post:
+      tags:
+      - dob-review
+      summary: Decide Dob Correction
+      operationId: decide_dob_correction_review_v1_dob_corrections__request_id__decide_post
+      security:
+      - ReviewerBearerAuth: []
+      parameters:
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Request Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewerDecisionRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewerDobCorrectionItem'
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Bad Request
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Not Found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Conflict
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /review/v1/audit-events:
+    get:
+      tags:
+      - dob-review
+      summary: List Audit Events
+      operationId: list_audit_events_review_v1_audit_events_get
+      security:
+      - ReviewerBearerAuth: []
+      parameters:
+      - name: request_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Request Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 500
+          minimum: 1
+          default: 100
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewerAuditListResponse'
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Unauthorized
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Forbidden
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+          description: Service Unavailable
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+components:
+  schemas:
+    ErrorEnvelope:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+        retry_supported:
+          type: boolean
+          title: Retry Supported
+          default: false
+        appeal_supported:
+          type: boolean
+          title: Appeal Supported
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - code
+      - message
+      title: ErrorEnvelope
+    ReviewerAuditEventItem:
+      properties:
+        event_id:
+          type: string
+          title: Event Id
+        request_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Request Id
+        reviewer_id:
+          type: string
+          title: Reviewer Id
+        action:
+          type: string
+          enum:
+          - queue_viewed
+          - detail_viewed
+          - approved
+          - rejected
+          title: Action
+        occurred_at:
+          type: string
+          format: date-time
+          title: Occurred At
+      additionalProperties: false
+      type: object
+      required:
+      - event_id
+      - request_id
+      - reviewer_id
+      - action
+      - occurred_at
+      title: ReviewerAuditEventItem
+    ReviewerAuditListResponse:
+      properties:
+        events:
+          items:
+            $ref: '#/components/schemas/ReviewerAuditEventItem'
+          type: array
+          title: Events
+      additionalProperties: false
+      type: object
+      required:
+      - events
+      title: ReviewerAuditListResponse
+    ReviewerDecisionRequest:
+      properties:
+        decision:
+          type: string
+          enum:
+          - approve
+          - reject
+          title: Decision
+        reviewer_note:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+          title: Reviewer Note
+      additionalProperties: false
+      type: object
+      required:
+      - decision
+      title: ReviewerDecisionRequest
+    ReviewerDobCorrectionItem:
+      properties:
+        request_id:
+          type: string
+          title: Request Id
+        account_id:
+          type: string
+          title: Account Id
+        current_dob:
+          type: string
+          format: date
+          title: Current Dob
+        requested_dob:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Requested Dob
+        reason:
+          type: string
+          title: Reason
+        account_created_at:
+          type: string
+          format: date-time
+          title: Account Created At
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          - rejected
+          title: Status
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        reviewed_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reviewed By
+        reviewed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Reviewed At
+        outcome_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Outcome Reason
+        reviewer_note:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reviewer Note
+        account_age_restricted:
+          type: boolean
+          title: Account Age Restricted
+      additionalProperties: false
+      type: object
+      required:
+      - request_id
+      - account_id
+      - current_dob
+      - requested_dob
+      - reason
+      - account_created_at
+      - status
+      - created_at
+      - account_age_restricted
+      title: ReviewerDobCorrectionItem
+    ReviewerQueueResponse:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ReviewerDobCorrectionItem'
+          type: array
+          title: Items
+      additionalProperties: false
+      type: object
+      required:
+      - items
+      title: ReviewerQueueResponse
+  securitySchemes:
+    ReviewerBearerAuth:
+      type: http
+      description: Provisioned restricted reviewer Bearer token.
+      scheme: bearer

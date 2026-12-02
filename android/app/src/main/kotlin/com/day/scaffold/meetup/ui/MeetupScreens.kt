@@ -83,6 +83,11 @@ fun ConnectedMeetupApp(
     onConfirmWithdrawal: (String) -> Unit,
     onCheckLatestStatus: (String) -> Unit,
     onExitApp: () -> Unit,
+    onUnauthenticatedSession: (() -> Unit)? = null,
+    onAgeRestrictedSession: (() -> Unit)? = null,
+    onOpenDobCorrection: (() -> Unit)? = null,
+    onOpenSessionManagement: (() -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val activeMeetup = uiState.activeMeetup
@@ -101,6 +106,15 @@ fun ConnectedMeetupApp(
 
     val blocked = uiState.accessBlocked
     if (blocked != null) {
+        if (blocked.reason == AccessGateReason.UNAUTHENTICATED && onUnauthenticatedSession != null) {
+            androidx.compose.runtime.LaunchedEffect(blocked) {
+                onUnauthenticatedSession()
+            }
+        } else if (blocked.reason == AccessGateReason.AGE_RESTRICTED && onAgeRestrictedSession != null) {
+            androidx.compose.runtime.LaunchedEffect(blocked) {
+                onAgeRestrictedSession()
+            }
+        }
         AccessBlockedScreen(
             blocked = blocked,
             onRetry = onRefresh,
@@ -159,6 +173,9 @@ fun ConnectedMeetupApp(
                     DayTab.Profile -> ProfileScreen(
                         name = uiState.profileName,
                         age = uiState.profileAge,
+                        onOpenDobCorrection = onOpenDobCorrection,
+                        onOpenSessionManagement = onOpenSessionManagement,
+                        onSignOut = onSignOut,
                     )
                 }
             }
@@ -183,6 +200,7 @@ fun AccessBlockedScreen(
         AccessGateReason.VERIFICATION_UNCERTAIN -> "Verification needs review"
         AccessGateReason.MOBILE_VERIFICATION_REQUIRED -> "Mobile verification required"
         AccessGateReason.ADULT_DECLARATION_REQUIRED -> "18+ confirmation required"
+        AccessGateReason.AGE_RESTRICTED -> "18+ meetups unavailable"
         AccessGateReason.UNAUTHENTICATED -> "Sign-in required"
         AccessGateReason.UNCONFIGURED_AUTH -> "Day"
     }
@@ -418,7 +436,13 @@ private fun MyActivityScreen(
 }
 
 @Composable
-private fun ProfileScreen(name: String, age: Int) {
+private fun ProfileScreen(
+    name: String,
+    age: Int,
+    onOpenDobCorrection: (() -> Unit)? = null,
+    onOpenSessionManagement: (() -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -435,6 +459,50 @@ private fun ProfileScreen(name: String, age: Int) {
         Text(text = "Name and age", style = DayTypography.Secondary)
         Spacer(modifier = Modifier.height(4.dp))
         Text(text = "$name, $age", style = DayTypography.Body)
+        if (onOpenDobCorrection != null || onOpenSessionManagement != null || onSignOut != null) {
+            Spacer(modifier = Modifier.height(28.dp))
+            HorizontalDivider(thickness = 1.dp, color = DayPalette.SubtleDivider)
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(text = "Account settings", style = DayTypography.Secondary)
+            Spacer(modifier = Modifier.height(12.dp))
+            if (onOpenDobCorrection != null) {
+                OutlinedButton(
+                    onClick = onOpenDobCorrection,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text("Request date-of-birth correction", style = DayTypography.BodyMedium)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+            if (onOpenSessionManagement != null) {
+                OutlinedButton(
+                    onClick = onOpenSessionManagement,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text("Manage sessions & account", style = DayTypography.BodyMedium)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+            if (onSignOut != null) {
+                TextButton(
+                    onClick = onSignOut,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(
+                        text = "Sign out",
+                        style = DayTypography.LabelSemiBold.copy(color = DayPalette.WithdrawRed),
+                    )
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(24.dp))
     }
 }
