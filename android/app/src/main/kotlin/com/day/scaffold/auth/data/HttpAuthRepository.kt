@@ -57,7 +57,8 @@ class HttpAuthRepository(
             "declared_dob" to declaredDobIso,
             "adult_declaration_accepted" to adultDeclarationAccepted,
         )
-        val res = execute("POST", "/auth/v1/onboarding/start", requireToken = false, payload = req) { body ->
+        var requestSession: StoredAuthSession? = null
+        val res = execute("POST", "/auth/v1/onboarding/start", requireToken = false, payload = req, onSession = { requestSession = it }) { body ->
             OnboardingStartOutcome(
                 accountId = requireString(body, "account_id"),
                 sessionToken = requireString(body, "session_token"),
@@ -66,7 +67,7 @@ class HttpAuthRepository(
             )
         }
         if (res is AuthResult.Success) {
-            val base = (sessionStore.readSession() as? SessionReadResult.Loaded)?.session?.baseUrl.orEmpty()
+            val base = checkNotNull(requestSession).baseUrl
             val pending = StoredAuthSession(
                 baseUrl = base,
                 sessionToken = res.value.sessionToken,
@@ -171,11 +172,13 @@ class HttpAuthRepository(
         phoneE164: String,
         otpCode: String,
     ): AuthResult<SigninVerifyOutcome> {
+        var requestSession: StoredAuthSession? = null
         val res = execute(
             "POST",
             "/auth/v1/signin/verify-otp",
             requireToken = false,
             payload = mapOf("phone_e164" to phoneE164, "otp_code" to otpCode),
+            onSession = { requestSession = it },
         ) { body ->
             SigninVerifyOutcome(
                 accountId = requireString(body, "account_id"),
@@ -187,7 +190,7 @@ class HttpAuthRepository(
             )
         }
         if (res is AuthResult.Success) {
-            val base = (sessionStore.readSession() as? SessionReadResult.Loaded)?.session?.baseUrl.orEmpty()
+            val base = checkNotNull(requestSession).baseUrl
             val pending = StoredAuthSession(
                 baseUrl = base,
                 sessionToken = res.value.sessionToken,
@@ -229,6 +232,7 @@ class HttpAuthRepository(
         phoneE164: String?,
         recoveryCode: String?,
     ): AuthResult<RecoveryStartOutcome> {
+        var requestSession: StoredAuthSession? = null
         val res = execute(
             "POST",
             "/auth/v1/recovery/start",
@@ -240,6 +244,7 @@ class HttpAuthRepository(
                 "phone_e164" to phoneE164,
                 "recovery_code" to recoveryCode,
             ),
+            onSession = { requestSession = it },
         ) { body ->
             RecoveryStartOutcome(
                 sessionToken = requireString(body, "session_token"),
@@ -247,7 +252,7 @@ class HttpAuthRepository(
             )
         }
         if (res is AuthResult.Success) {
-            val base = (sessionStore.readSession() as? SessionReadResult.Loaded)?.session?.baseUrl.orEmpty()
+            val base = checkNotNull(requestSession).baseUrl
             val pending = StoredAuthSession(
                 baseUrl = base,
                 sessionToken = res.value.sessionToken,
@@ -285,12 +290,13 @@ class HttpAuthRepository(
         newPhoneE164: String,
         otpCode: String,
     ): AuthResult<PhoneReplaceOutcome> {
-        val preRead = sessionStore.readSession() as? SessionReadResult.Loaded
+        var requestSession: StoredAuthSession? = null
         val res = execute(
             "POST",
             "/auth/v1/recovery/phone-replace",
             requireToken = true,
             payload = mapOf("new_phone_e164" to newPhoneE164, "otp_code" to otpCode),
+            onSession = { requestSession = it },
         ) { body ->
             PhoneReplaceOutcome(
                 sessionToken = requireString(body, "session_token"),
@@ -298,11 +304,11 @@ class HttpAuthRepository(
             )
         }
         if (res is AuthResult.Success) {
-            val current = (sessionStore.readSession() as? SessionReadResult.Loaded)?.session ?: preRead?.session
+            val current = checkNotNull(requestSession)
             val pending = StoredAuthSession(
-                baseUrl = current?.baseUrl.orEmpty(),
+                baseUrl = current.baseUrl,
                 sessionToken = res.value.sessionToken,
-                accountId = current?.accountId,
+                accountId = current.accountId,
                 sessionId = res.value.sessionId,
             )
             if (!sessionStore.saveSession(pending)) {
@@ -398,6 +404,7 @@ class HttpAuthRepository(
         path: String,
         requireToken: Boolean,
         payload: Map<String, Any?>?,
+        onSession: (StoredAuthSession) -> Unit = {},
         mapper: (Map<String, Any?>) -> T,
     ): AuthResult<T> = withContext(Dispatchers.IO) {
         val stored = when (val read = sessionStore.readSession()) {
@@ -417,6 +424,7 @@ class HttpAuthRepository(
             )
         }
 
+        onSession(stored)
         val base = stored.baseUrl.trimEnd('/')
         var connection: HttpURLConnection? = null
         try {

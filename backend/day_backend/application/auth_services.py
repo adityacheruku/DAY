@@ -494,9 +494,9 @@ class AuthService:
 
         try:
             with self._uow.write_transaction() as tx:
-                now = tx.read_clock()
-                # PR22-R1: lock account row to serialize concurrent phone verification writes.
+                # Evaluate expiry and rate limits using time observed after the lock wait.
                 account = tx.find_account_by_id_for_update(account_id)
+                now = tx.read_clock()
                 if account is None:
                     return OnboardingPhoneVerifyResult(
                         outcome=AuthOutcome.REJECTED,
@@ -529,6 +529,8 @@ class AuthService:
                         reason=AuthReason.OTP_MISMATCH,
                     )
 
+                # A rate-limit row lock may also have delayed this transaction.
+                now = tx.read_clock()
                 verdict = verify_otp(
                     StoredOtpChallenge(
                         account_id=challenge.account_id,
