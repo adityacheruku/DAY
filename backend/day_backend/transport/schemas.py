@@ -79,6 +79,7 @@ class MeetupSummaryPayload(BaseModel):
     organizer_age: int | None
     version: int
     my_request: RequestRecordPayload | None = None
+    is_organizer: bool = False
 
 
 class MeetupListResponse(BaseModel):

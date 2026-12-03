@@ -8,6 +8,7 @@ import com.day.scaffold.meetup.domain.MeetupRepository
 import com.day.scaffold.meetup.domain.MeetupResult
 import com.day.scaffold.meetup.domain.MeetupSummary
 import com.day.scaffold.meetup.domain.ParticipationStatus
+import com.day.scaffold.meetup.domain.OrganizerRequests
 import com.day.scaffold.meetup.domain.UnresolvedWithdrawalStore
 import com.day.scaffold.meetup.domain.unresolvedWithdrawalKey
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,12 @@ data class MeetupUiState(
     val actionBanner: String? = null,
     val profileName: String = "Aarav Mehta",
     val profileAge: Int = 28,
+    val showOrganizerRequests: Boolean = false,
+    val organizerRequests: OrganizerRequests? = null,
+    val isLoadingRequests: Boolean = false,
+    val approvingRequestId: String? = null,
+    val organizerError: String? = null,
+    val organizerRefreshRequired: Boolean = false,
 ) {
     val activeMeetup: MeetupSummary?
         get() = activeMeetupId?.let { id -> meetups.firstOrNull { it.planId == id } }
@@ -57,6 +64,7 @@ class MeetupController(
     private var accountEpoch = 0L
     private var latestListSeq = 0L
     private var latestAccessSeq = 0L
+    private var latestInboxSeq = 0L
     private val latestPlanSeq = hashMapOf<String, Long>()
 
     private val _uiState = MutableStateFlow(
@@ -74,6 +82,7 @@ class MeetupController(
                 latestAccessSeq = 0L
                 latestPlanSeq.clear()
                 currentAccountId = accountId
+                _uiState.value = MeetupUiState(profileName = profileName, profileAge = profileAge)
             }
         }
         _uiState.update {
@@ -111,6 +120,7 @@ class MeetupController(
     }
 
     fun selectTab(tab: DayTab) {
+        closeOrganizerRequests()
         _uiState.update {
             it.copy(
                 selectedTab = tab,
@@ -122,6 +132,7 @@ class MeetupController(
     }
 
     fun openMeetup(planId: String) {
+        closeOrganizerRequests()
         val (epoch, accountSnapshot, seq) = nextPlanOperation(planId)
         _uiState.update {
             it.copy(
@@ -153,6 +164,10 @@ class MeetupController(
     fun navigateBack(): Boolean {
         val current = _uiState.value
         return when {
+            current.showOrganizerRequests -> {
+                closeOrganizerRequests()
+                true
+            }
             current.showWithdrawConfirmation -> {
                 dismissWithdrawConfirmation()
                 true
@@ -173,7 +188,7 @@ class MeetupController(
         val current = _uiState.value
         if (current.isSubmittingAction) return
         val target = current.meetups.firstOrNull { it.planId == planId } ?: return
-        if (target.status != ParticipationStatus.NO_REQUEST || target.isClosed) return
+        if (target.isOrganizer || target.status != ParticipationStatus.NO_REQUEST || target.isClosed) return
 
         val (epoch, accountSnapshot, seq) = nextPlanOperation(planId)
         _uiState.update { it.copy(isSubmittingAction = true, actionBanner = null) }
@@ -311,7 +326,12 @@ class MeetupController(
     fun checkLatestStatus(planId: String) {
         val state = _uiState.value
         val target = state.meetups.firstOrNull { it.planId == planId } ?: return
-        if (state.isSubmittingAction || !target.hasUnresolvedWithdrawal) return
+        if (state.isSubmittingAction) return
+        if (!target.hasUnresolvedWithdrawal) {
+            // A read only refresh lets pending guests observe an organizer's decision.
+            openMeetup(planId)
+            return
+        }
 
         val (epoch, accountSnapshot, seq) = nextPlanOperation(planId)
         _uiState.update { prev ->
@@ -352,6 +372,98 @@ class MeetupController(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+
+    private fun closeOrganizerRequests() = synchronized(orderLock) {
+        latestInboxSeq = seqGenerator.incrementAndGet()
+        _uiState.update { it.copy(showOrganizerRequests = false, organizerRequests = null,
+            isLoadingRequests = false, approvingRequestId = null, organizerError = null,
+            organizerRefreshRequired = false) }
+    }
+
+    fun openOrganizerRequests(planId: String) {
+        val state = _uiState.value
+        if (state.activeMeetupId != planId || state.activeMeetup?.isOrganizer != true ||
+            state.approvingRequestId != null) return
+        val (epoch, seq) = synchronized(orderLock) {
+            val seq = seqGenerator.incrementAndGet()
+            latestInboxSeq = seq
+            _uiState.update { it.copy(showOrganizerRequests = true, isLoadingRequests = true,
+                organizerRequests = null, organizerError = null) }
+            accountEpoch to seq
+        }
+        scope.launch {
+            applyOrganizerResult(epoch, seq, planId, repository.fetchOrganizerRequests(planId))
+        }
+    }
+
+    fun approveGuestRequest(planId: String, requestId: String) {
+        val operation = synchronized(orderLock) {
+            val state = _uiState.value
+            val inbox = state.organizerRequests
+            if (!state.showOrganizerRequests || state.activeMeetupId != planId ||
+                state.activeMeetup?.isOrganizer != true || inbox?.planId != planId ||
+                state.isLoadingRequests || state.approvingRequestId != null ||
+                inbox.version < state.activeMeetup!!.version ||
+                state.organizerRefreshRequired || inbox.placesAvailable <= 0 ||
+                inbox.derivedLifecycle != com.day.scaffold.meetup.domain.DerivedPlanLifecycle.UPCOMING ||
+                inbox.requests.none { it.requestId == requestId && it.status == ParticipationStatus.PENDING }) {
+                return
+            }
+            val seq = seqGenerator.incrementAndGet()
+            latestInboxSeq = seq
+            _uiState.update { it.copy(approvingRequestId = requestId, organizerError = null) }
+            accountEpoch to seq
+        }
+        scope.launch {
+            applyOrganizerResult(operation.first, operation.second, planId,
+                repository.approveRequest(planId, requestId), approval = true)
+        }
+    }
+
+    private fun applyOrganizerResult(
+        epoch: Long,
+        seq: Long,
+        planId: String,
+        result: MeetupResult<OrganizerRequests>,
+        approval: Boolean = false,
+    ): Unit = synchronized(orderLock) {
+        if (epoch != accountEpoch || seq != latestInboxSeq ||
+            !_uiState.value.showOrganizerRequests || _uiState.value.activeMeetupId != planId) return
+        when (result) {
+            is MeetupResult.Success -> {
+                val inbox = result.value
+                val previous = _uiState.value.organizerRequests
+                val currentVersion = _uiState.value.activeMeetup?.version ?: Long.MAX_VALUE
+                if (inbox.planId != planId || inbox.version < currentVersion ||
+                    (previous != null && inbox.version < previous.version)) {
+                    _uiState.update { it.copy(isLoadingRequests = false, approvingRequestId = null,
+                        organizerRequests = null,
+                        organizerError = "Could not confirm the latest requests. Refresh requests.",
+                        organizerRefreshRequired = true) }
+                    return
+                }
+                _uiState.update { state -> state.copy(organizerRequests = inbox,
+                    isLoadingRequests = false, approvingRequestId = null, organizerError = null,
+                    organizerRefreshRequired = false,
+                    meetups = state.meetups.map { meetup ->
+                        if (meetup.planId == planId && inbox.version >= meetup.version) meetup.copy(
+                            approvedCount = inbox.approvedCount, placesAvailable = inbox.placesAvailable,
+                            capacity = inbox.capacity, version = inbox.version,
+                            derivedLifecycle = inbox.derivedLifecycle) else meetup
+                    }) }
+            }
+            is MeetupResult.Failure -> {
+                _uiState.update { it.copy(isLoadingRequests = false, approvingRequestId = null,
+                    organizerRequests = null,
+                    organizerError = if (approval) "Could not confirm acceptance. Refresh requests before trying again."
+                        else "Could not load requests. Refresh to try again.",
+                    organizerRefreshRequired = true) }
+                if (result.error is MeetupFailure.AuthBlocked) {
+                    applyAuthFailure(epoch, seq, result.error, clearLoading = false, clearSubmitting = false)
                 }
             }
         }
@@ -455,7 +567,7 @@ class MeetupController(
                     offlineError = null,
                     unresolvedPlanIds = nextUnresolved,
                     meetups = merged,
-                )
+                ).withoutStaleOrganizerInbox()
             }
         }
     }
@@ -508,9 +620,18 @@ class MeetupController(
                     offlineError = null,
                     unresolvedPlanIds = nextUnresolved,
                     meetups = nextList,
-                )
+                ).withoutStaleOrganizerInbox()
             }
         }
+    }
+
+    private fun MeetupUiState.withoutStaleOrganizerInbox(): MeetupUiState {
+        val inbox = organizerRequests ?: return this
+        val meetup = activeMeetup
+        return if (meetup == null || !meetup.isOrganizer || inbox.planId != meetup.planId ||
+            inbox.version < meetup.version) copy(organizerRequests = null,
+                organizerRefreshRequired = true, organizerError = "Requests have changed. Refresh requests.")
+        else this
     }
 
     private fun applyListFailure(epoch: Long, seq: Long, failure: MeetupFailure) {

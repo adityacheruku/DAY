@@ -7,6 +7,8 @@ import com.day.scaffold.meetup.domain.MeetupRepository
 import com.day.scaffold.meetup.domain.MeetupResult
 import com.day.scaffold.meetup.domain.MeetupSummary
 import com.day.scaffold.meetup.domain.ParticipationStatus
+import com.day.scaffold.meetup.domain.OrganizerRequest
+import com.day.scaffold.meetup.domain.OrganizerRequests
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -37,6 +39,46 @@ class HttpMeetupRepository(
 ) : MeetupRepository {
 
     private class MalformedResponseException(message: String) : IllegalArgumentException(message)
+
+    override suspend fun fetchOrganizerRequests(planId: String): MeetupResult<OrganizerRequests> =
+        executeJson("GET", "/slice/v1/organizer/meetups/$planId/requests") { body ->
+            if (requireString(body, "plan_id") != planId) {
+                throw MalformedResponseException("organizer inbox plan mismatch")
+            }
+            val capacity = requireInt(body, "capacity")
+            val approved = requireInt(body, "approved_count")
+            val available = requireInt(body, "available_seats")
+            if (capacity !in 1..10 || approved !in 0..capacity || available != capacity - approved) {
+                throw MalformedResponseException("invalid organizer seat counts")
+            }
+            val requests = requireObjectList(body, "requests").map { raw ->
+                if (requireString(raw, "plan_id") != planId) {
+                    throw MalformedResponseException("request plan mismatch")
+                }
+                val (id, status) = parseRequestRecord(raw)
+                OrganizerRequest(id, requireString(raw, "requester_name"), optionalInt(raw, "requester_age"), status)
+            }
+            if (requests.map { it.requestId }.distinct().size != requests.size) {
+                throw MalformedResponseException("duplicate organizer request")
+            }
+            OrganizerRequests(planId, capacity, approved, available,
+                parseDerivedLifecycle(body["derived_status"]), requireVersion(body, "version"), requests)
+        }
+
+    override suspend fun approveRequest(planId: String, requestId: String): MeetupResult<OrganizerRequests> {
+        val result = executeJson("POST", "/slice/v1/organizer/meetups/$planId/requests/$requestId/approve") { body ->
+            validateMutationEnvelope(body)
+            val request = requireObject(body, "request")
+            if (requireString(request, "request_id") != requestId ||
+                requireString(request, "plan_id") != planId || request["status"] != "approved") {
+                throw MalformedResponseException("approval response mismatch")
+            }
+        }
+        return when (result) {
+            is MeetupResult.Failure -> result
+            is MeetupResult.Success -> fetchOrganizerRequests(planId)
+        }
+    }
 
     override suspend fun fetchMeetups(): MeetupResult<List<MeetupSummary>> =
         executeJson("GET", "/slice/v1/meetups") { body ->
@@ -267,6 +309,11 @@ class HttpMeetupRepository(
             version = requireVersion(raw, "version"),
             myRequestId = parsedReq?.first,
             status = parsedReq?.second ?: ParticipationStatus.NO_REQUEST,
+            isOrganizer = when (val value = raw["is_organizer"]) {
+                null -> false
+                is Boolean -> value
+                else -> throw MalformedResponseException("invalid is_organizer")
+            },
         )
     }
 

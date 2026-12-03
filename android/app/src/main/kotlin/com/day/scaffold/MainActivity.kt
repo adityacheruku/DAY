@@ -129,6 +129,8 @@ class MainActivity : ComponentActivity() {
                         onDismissWithdrawConfirmation = vm.meetupController::dismissWithdrawConfirmation,
                         onConfirmWithdrawal = vm.meetupController::confirmWithdrawal,
                         onCheckLatestStatus = vm.meetupController::checkLatestStatus,
+                        onOpenOrganizerRequests = vm.meetupController::openOrganizerRequests,
+                        onApproveRequest = vm.meetupController::approveGuestRequest,
                         onExitApp = { finish() },
                         onUnauthenticatedSession = {
                             vm.meetupController.resetForSignedOutAccount()

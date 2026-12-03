@@ -100,6 +100,7 @@ def _to_meetup_payload(
     summary: MeetupSummaryView,
     catalog: FixtureCatalog,
     auth_service: AuthService | None = None,
+    actor_id: str | None = None,
 ) -> MeetupSummaryPayload:
     display = catalog.resolve_meetup(summary.movie_id, summary.theatre_id)
     organizer = _resolve_actor_public(summary.organizer_id, catalog, auth_service)
@@ -115,6 +116,7 @@ def _to_meetup_payload(
         derived_status=summary.plan.derived_status.value,  # type: ignore[arg-type]
         organizer_name=organizer.display_name,
         organizer_age=organizer.age,
+        is_organizer=summary.organizer_id == actor_id,
         version=summary.plan.version,
         my_request=(
             _to_request_payload(summary.my_request)
@@ -392,7 +394,10 @@ def create_slice_app(
                 MutationOutcome.CONTENTION, res.reason, private_resource=False
             )
         return MeetupListResponse(
-            meetups=[_to_meetup_payload(m, resolved_catalog, auth_service) for m in res.meetups]
+            meetups=[
+                _to_meetup_payload(m, resolved_catalog, auth_service, actor.actor_id)
+                for m in res.meetups
+            ]
         )
 
     @app.get(
@@ -427,7 +432,9 @@ def create_slice_app(
                 MutationOutcome.CONTENTION, res.reason, private_resource=False
             )
         assert res.meetup is not None
-        return MeetupDetailResponse(meetup=_to_meetup_payload(res.meetup, resolved_catalog, auth_service))
+        return MeetupDetailResponse(
+            meetup=_to_meetup_payload(res.meetup, resolved_catalog, auth_service, actor.actor_id)
+        )
 
     @app.get(
         "/slice/v1/meetups/{plan_id}/my-request",

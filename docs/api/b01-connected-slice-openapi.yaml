@@ -869,6 +869,10 @@ components:
           anyOf:
           - $ref: '#/components/schemas/RequestRecordPayload'
           - type: 'null'
+        is_organizer:
+          type: boolean
+          title: Is Organizer
+          default: false
       additionalProperties: false
       type: object
       required:

@@ -1,0 +1,19 @@
+{
+  "api_journey": "passed",
+  "device_journey": "not run",
+  "postgres_version": "17.4",
+  "backend_restart_readback": "passed",
+  "duplicate_accept_unchanged": "passed",
+  "seat_counts": "1 confirmed / 0 available",
+  "production_readiness": false,
+  "otp_delivery": "dev-only fake provider",
+  "source_sha256": {
+    "backend/day_backend/transport/app.py": "b62e4cba5307c9a786b4dacde1d13d16897de6d26104902b2018cc05ac993849",
+    "backend/day_backend/transport/schemas.py": "eb6f283f1e5e5b285eb695aad8ee95698885af1b18fa14e8bc0c22fd43c95876",
+    "android/app/src/main/kotlin/com/day/scaffold/meetup/domain/MeetupDomain.kt": "42b1ed203af07d994e15db305812e3f262b859b10d26436c6e82704137f0ff3d",
+    "android/app/src/main/kotlin/com/day/scaffold/meetup/data/HttpMeetupRepository.kt": "33b4712f8a3528d9b2316a0fcfff5b80d7d22470a8cde5b91e2f9a49a5d84ef2",
+    "android/app/src/main/kotlin/com/day/scaffold/meetup/ui/MeetupController.kt": "8586b0c3bd9f079bd4a415e5377f62153704030ef561f35c70406a90781544bc",
+    "android/app/src/main/kotlin/com/day/scaffold/meetup/ui/MeetupScreens.kt": "33c06479d44c5b1b89f20293dcdcb538dd6bcb836f203e430ba5a8c919bc99d4",
+    "android/tests/run_guest_organizer.py": "c6148ab1e39504626c9b9364b8ccc8f7b54ac38c8d764c10b63b7f4977def397"
+  }
+}

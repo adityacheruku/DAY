@@ -14,6 +14,8 @@ import com.day.scaffold.meetup.domain.InMemoryUnresolvedWithdrawalStore
 import com.day.scaffold.meetup.domain.MeetupFailure
 import com.day.scaffold.meetup.domain.MeetupResult
 import com.day.scaffold.meetup.domain.ParticipationStatus
+import com.day.scaffold.meetup.domain.OrganizerRequest
+import com.day.scaffold.meetup.domain.OrganizerRequests
 import com.day.scaffold.meetup.domain.unresolvedWithdrawalKey
 import com.day.scaffold.meetup.ui.MeetupController
 import com.day.scaffold.meetup.ui.MeetupUiState
@@ -41,6 +43,251 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 class MeetupControllerTest {
+    private fun hostMeetup() = MeetupSummary("plan-1", "Film", "Hall", "Tomorrow", 1, 0, 1,
+        DerivedPlanLifecycle.UPCOMING, "Host", 30, 1L, null, ParticipationStatus.NO_REQUEST,
+        isOrganizer = true)
+
+    private fun inbox(status: ParticipationStatus = ParticipationStatus.PENDING) = OrganizerRequests(
+        "plan-1", 1, if (status == ParticipationStatus.APPROVED) 1 else 0,
+        if (status == ParticipationStatus.APPROVED) 0 else 1, DerivedPlanLifecycle.UPCOMING,
+        if (status == ParticipationStatus.APPROVED) 3L else 2L,
+        listOf(OrganizerRequest("req-1", "Guest", 25, status)))
+
+    private open class HostRepo : MeetupRepository {
+        override suspend fun fetchMeetups() = MeetupResult.Success(listOf(MeetupSummary(
+            "plan-1", "Film", "Hall", "Tomorrow", 1, 0, 1, DerivedPlanLifecycle.UPCOMING,
+            "Host", 30, 1L, null, ParticipationStatus.NO_REQUEST, isOrganizer = true)))
+        override suspend fun fetchMeetupDetail(planId: String) = fetchMeetups().value.single().let { MeetupResult.Success(it) }
+        override suspend fun fetchOrganizerRequests(planId: String): MeetupResult<OrganizerRequests> = error("override")
+        override suspend fun approveRequest(planId: String, requestId: String): MeetupResult<OrganizerRequests> = error("override")
+        override suspend fun expressInterest(planId: String) = error("host must not express interest")
+        override suspend fun checkLatestRequestStatus(planId: String) = error("unused")
+        override suspend fun withdrawRequest(planId: String, requestId: String) = error("unused")
+    }
+
+    @Test
+    fun `accept waits for server and repeated taps send once then confirm one place`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        var calls = 0
+        val repo = object : HostRepo() {
+            override suspend fun fetchOrganizerRequests(planId: String) = MeetupResult.Success(inbox())
+            override suspend fun approveRequest(planId: String, requestId: String): MeetupResult<OrganizerRequests> {
+                calls++
+                started.complete(Unit)
+                gate.await()
+                return MeetupResult.Success(inbox(ParticipationStatus.APPROVED))
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val ctrl = MeetupController(repo, scope, accountId = "host")
+            ctrl.loadMeetups()
+            awaitState(ctrl) { !it.isLoading }
+            ctrl.openMeetup("plan-1")
+            ctrl.openOrganizerRequests("plan-1")
+            awaitState(ctrl) { it.organizerRequests != null }
+            ctrl.approveGuestRequest("plan-1", "req-1")
+            started.await()
+            repeat(10) { ctrl.approveGuestRequest("plan-1", "req-1") }
+            assertEquals(ParticipationStatus.PENDING, ctrl.uiState.value.organizerRequests!!.requests.single().status)
+            assertEquals(0, ctrl.uiState.value.activeMeetup!!.approvedCount)
+            gate.complete(Unit)
+            awaitState(ctrl) { it.approvingRequestId == null && it.activeMeetup?.approvedCount == 1 }
+            ctrl.approveGuestRequest("plan-1", "req-1")
+            assertEquals(1, calls)
+            assertEquals(0, ctrl.uiState.value.activeMeetup!!.placesAvailable)
+        } finally { scope.cancel() }
+    }
+
+    @Test
+    fun `failed acceptance clears stale inbox and requires refresh without optimistic seat`() {
+        var calls = 0
+        val repo = object : HostRepo() {
+            override suspend fun fetchOrganizerRequests(planId: String) = MeetupResult.Success(inbox())
+            override suspend fun approveRequest(planId: String, requestId: String): MeetupResult<OrganizerRequests> {
+                calls++
+                return MeetupResult.Failure(MeetupFailure.CommitUncertain("Unknown"))
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val ctrl = MeetupController(repo, scope)
+            ctrl.loadMeetups()
+            awaitState(ctrl) { !it.isLoading }
+            ctrl.openMeetup("plan-1")
+            ctrl.openOrganizerRequests("plan-1")
+            awaitState(ctrl) { it.organizerRequests != null }
+            ctrl.approveGuestRequest("plan-1", "req-1")
+            awaitState(ctrl) { it.organizerRefreshRequired }
+            ctrl.approveGuestRequest("plan-1", "req-1")
+            assertNull(ctrl.uiState.value.organizerRequests)
+            assertEquals(0, ctrl.uiState.value.activeMeetup!!.approvedCount)
+            assertEquals(1, calls)
+        } finally { scope.cancel() }
+    }
+
+    @Test
+    fun `private inbox is cleared on account switch and late roster cannot return`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val repo = object : HostRepo() {
+            override suspend fun fetchOrganizerRequests(planId: String): MeetupResult<OrganizerRequests> {
+                started.complete(Unit)
+                gate.await()
+                return MeetupResult.Success(inbox())
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val ctrl = MeetupController(repo, scope, accountId = "host")
+            ctrl.loadMeetups()
+            awaitState(ctrl) { !it.isLoading }
+            ctrl.openMeetup("plan-1")
+            ctrl.openOrganizerRequests("plan-1")
+            started.await()
+            ctrl.setAuthenticatedAccount("guest", "Guest", 25)
+            assertNull(ctrl.uiState.value.organizerRequests)
+            assertTrue(ctrl.uiState.value.meetups.isEmpty())
+            gate.complete(Unit)
+            Thread.sleep(80)
+            assertFalse(ctrl.uiState.value.showOrganizerRequests)
+            assertNull(ctrl.uiState.value.organizerRequests)
+        } finally { scope.cancel() }
+    }
+
+    @Test
+    fun `pending guest status refresh observes approval without withdrawal dispatch`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val pending = hostMeetup().copy(isOrganizer = false, status = ParticipationStatus.PENDING, myRequestId = "req-1")
+        val repo = object : HostRepo() {
+            override suspend fun fetchMeetups() = MeetupResult.Success(listOf(pending))
+            override suspend fun fetchMeetupDetail(planId: String) = MeetupResult.Success(pending.copy(
+                status = ParticipationStatus.APPROVED, approvedCount = 1, placesAvailable = 0, version = 3L))
+        }
+        try {
+            val ctrl = MeetupController(repo, scope)
+            ctrl.loadMeetups()
+            awaitState(ctrl) { !it.isLoading }
+            ctrl.checkLatestStatus("plan-1")
+            awaitState(ctrl) { it.activeMeetup?.status == ParticipationStatus.APPROVED }
+            ctrl.openOrganizerRequests("plan-1")
+            assertFalse(ctrl.uiState.value.showOrganizerRequests)
+        } finally { scope.cancel() }
+    }
+
+    @Test
+    fun `organizer repository rejects cross-plan inbox and malformed approval instead of confirming`() = runBlocking {
+        responder = { _, _ -> 200 to """{"plan_id":"someone-elses-plan"}""" }
+        assertTrue(newRepo().fetchOrganizerRequests("plan-1") is MeetupResult.Failure)
+        responder = { _, _ -> 200 to "{}" }
+        assertTrue(newRepo().approveRequest("plan-1", "req-1") is MeetupResult.Failure)
+    }
+
+    @Test
+    fun `HTTP organizer inbox and acceptance parse authoritative counts and 64 bit versions`() = runBlocking {
+        var approved = false
+        val version = 2147483650L
+        fun request() = """{"request_id":"req-1","plan_id":"plan-1","requester_id":"guest-1","requester_name":"Guest","requester_age":25,"status":"${if (approved) "approved" else "pending"}","decided_at":null,"withdrawn_at":null,"created_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"}"""
+        responder = { method, path ->
+            when {
+                method == "GET" && path == "/slice/v1/organizer/meetups/plan-1/requests" ->
+                    200 to """{"plan_id":"plan-1","capacity":1,"approved_count":${if (approved) 1 else 0},"available_seats":${if (approved) 0 else 1},"derived_status":"upcoming","version":$version,"requests":[${request()}]}"""
+                method == "POST" && path.endsWith("/req-1/approve") -> {
+                    approved = true
+                    200 to """{"outcome":"applied","request":${request()},"plan_version":$version,"approved_count":1,"available_seats":0}"""
+                }
+                else -> 404 to """{"code":"not_found","message":"Not found"}"""
+            }
+        }
+        val repo = newRepo()
+        val pending = repo.fetchOrganizerRequests("plan-1") as MeetupResult.Success
+        assertEquals(ParticipationStatus.PENDING, pending.value.requests.single().status)
+        assertEquals(version, pending.value.version)
+        val accepted = repo.approveRequest("plan-1", "req-1") as MeetupResult.Success
+        assertEquals(ParticipationStatus.APPROVED, accepted.value.requests.single().status)
+        assertEquals(1, accepted.value.approvedCount)
+        assertEquals(0, accepted.value.placesAvailable)
+        assertEquals(1, recordedCalls.count { it.first == "POST" && it.second.endsWith("/approve") })
+        assertEquals(2, recordedCalls.count { it.first == "GET" && it.second.endsWith("/requests") })
+    }
+
+    @Test
+    fun `delayed inbox cannot show confirmed guest after newer meetup version`() = runBlocking {
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        var version = 1L
+        val repo = object : HostRepo() {
+            override suspend fun fetchMeetups() = MeetupResult.Success(listOf(hostMeetup().copy(version = version)))
+            override suspend fun fetchOrganizerRequests(planId: String): MeetupResult<OrganizerRequests> {
+                started.complete(Unit)
+                gate.await()
+                return MeetupResult.Success(inbox(ParticipationStatus.APPROVED)) // v3, now obsolete
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val ctrl = MeetupController(repo, scope)
+            ctrl.loadMeetups()
+            awaitState(ctrl) { !it.isLoading }
+            ctrl.openMeetup("plan-1")
+            ctrl.openOrganizerRequests("plan-1")
+            started.await()
+            version = 4L // A concurrent withdrawal/cancellation is already reflected in the list.
+            ctrl.loadMeetups()
+            awaitState(ctrl) { it.activeMeetup?.version == 4L }
+            gate.complete(Unit)
+            awaitState(ctrl) { it.organizerRefreshRequired }
+            assertNull(ctrl.uiState.value.organizerRequests)
+            assertEquals(0, ctrl.uiState.value.activeMeetup!!.approvedCount)
+        } finally { scope.cancel() }
+    }
+
+    @Test
+    fun `full and closed inboxes never dispatch acceptance`() {
+        for (closed in listOf(false, true)) {
+            val repo = object : HostRepo() {
+                override suspend fun fetchOrganizerRequests(planId: String) = MeetupResult.Success(inbox().copy(
+                    approvedCount = if (closed) 0 else 1, placesAvailable = if (closed) 1 else 0,
+                    derivedLifecycle = if (closed) DerivedPlanLifecycle.CANCELLED else DerivedPlanLifecycle.UPCOMING))
+            }
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val ctrl = MeetupController(repo, scope)
+                ctrl.loadMeetups()
+                awaitState(ctrl) { !it.isLoading }
+                ctrl.openMeetup("plan-1")
+                ctrl.openOrganizerRequests("plan-1")
+                awaitState(ctrl) { it.organizerRequests != null }
+                ctrl.approveGuestRequest("plan-1", "req-1") // fake throws if dispatched
+                assertNull(ctrl.uiState.value.approvingRequestId)
+            } finally { scope.cancel() }
+        }
+    }
+
+    @Test
+    fun `newer meetup read invalidates already displayed older organizer roster`() {
+        var version = 1L
+        val repo = object : HostRepo() {
+            override suspend fun fetchMeetups() = MeetupResult.Success(listOf(hostMeetup().copy(version = version)))
+            override suspend fun fetchOrganizerRequests(planId: String) = MeetupResult.Success(inbox(ParticipationStatus.APPROVED))
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val ctrl = MeetupController(repo, scope)
+            ctrl.loadMeetups()
+            awaitState(ctrl) { !it.isLoading }
+            ctrl.openMeetup("plan-1")
+            ctrl.openOrganizerRequests("plan-1")
+            awaitState(ctrl) { it.organizerRequests != null }
+            version = 4L
+            ctrl.loadMeetups()
+            awaitState(ctrl) { it.activeMeetup?.version == 4L }
+            assertNull(ctrl.uiState.value.organizerRequests)
+            assertTrue(ctrl.uiState.value.organizerRefreshRequired)
+        } finally { scope.cancel() }
+    }
+
     private lateinit var serverSocket: ServerSocket
     private var port: Int = 0
     private val executor = Executors.newCachedThreadPool()
@@ -302,6 +549,8 @@ class MeetupControllerTest {
             )
             var withdrawalsSent = 0
             val repo = object : MeetupRepository {
+                override suspend fun fetchOrganizerRequests(planId: String) = error("unused")
+                override suspend fun approveRequest(planId: String, requestId: String) = error("unused")
                 override suspend fun fetchMeetups() = MeetupResult.Success(listOf(pending))
                 override suspend fun fetchMeetupDetail(planId: String) = MeetupResult.Success(pending)
                 override suspend fun expressInterest(planId: String) = MeetupResult.Success(pending)
@@ -569,6 +818,8 @@ class MeetupControllerTest {
 
             var activeRepoAccount = "A"
             val fakeRepo = object : MeetupRepository {
+                override suspend fun fetchOrganizerRequests(planId: String) = error("unused")
+                override suspend fun approveRequest(planId: String, requestId: String) = error("unused")
                 override suspend fun fetchMeetups(): MeetupResult<List<MeetupSummary>> =
                     if (activeRepoAccount == "A") {
                         gateAccountAList.await()

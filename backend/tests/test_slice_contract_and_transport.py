@@ -196,6 +196,43 @@ def _actors() -> dict[str, AuthenticatedActor]:
     }
 
 
+def test_guest_request_host_acceptance_confirms_one_place_and_is_private() -> None:
+    st = _MemState()
+    app = create_slice_app(
+        service=MeetupParticipationService(_UoW(st)),
+        access_boundary=_TestAuthBoundary(_actors()),
+    )
+    guest = {"Authorization": "Bearer tok-guest-1"}
+    other = {"Authorization": "Bearer tok-guest-2"}
+    host = {"Authorization": "Bearer tok-org"}
+    with TestClient(app) as client:
+        assert client.get("/slice/v1/meetups/plan-1", headers=guest).json()["meetup"]["is_organizer"] is False
+        assert client.get("/slice/v1/meetups/plan-1", headers=host).json()["meetup"]["is_organizer"] is True
+        request = client.post("/slice/v1/meetups/plan-1/interest", headers=guest)
+        assert request.status_code == 201
+        rid = request.json()["request"]["request_id"]
+        assert request.json()["approved_count"] == 0
+        inbox = f"/slice/v1/organizer/meetups/plan-1/requests"
+        approve = f"{inbox}/{rid}/approve"
+        assert client.get(inbox, headers=other).status_code == 404
+        assert client.post(approve, headers=guest).status_code == 404
+        requests = client.get(inbox, headers=host).json()["requests"]
+        assert [(r["request_id"], r["status"]) for r in requests] == [(rid, "pending")]
+        accepted = client.post(approve, headers=host)
+        assert accepted.status_code == 200
+        assert accepted.json()["approved_count"] == 1
+        assert accepted.json()["available_seats"] == 0
+        # Matching current-state retry is harmless and allocates no second seat.
+        replay = client.post(approve, headers=host)
+        assert replay.json()["outcome"] == "unchanged"
+        assert replay.json()["plan_version"] == accepted.json()["plan_version"]
+        assert client.post("/slice/v1/meetups/plan-1/interest", headers=other).status_code == 409
+        reloaded = client.get("/slice/v1/meetups/plan-1", headers=guest).json()["meetup"]
+        assert reloaded["my_request"]["status"] == "approved"
+        assert reloaded["approved_count"] == 1 and reloaded["available_seats"] == 0
+        assert "requests" not in reloaded
+
+
 def test_default_slice_app_fails_closed_without_auth_or_actor_header_bypass() -> None:
     app = create_slice_app()
     with TestClient(app) as client:

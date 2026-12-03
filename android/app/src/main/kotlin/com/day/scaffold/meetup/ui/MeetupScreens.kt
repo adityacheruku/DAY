@@ -83,6 +83,8 @@ fun ConnectedMeetupApp(
     onConfirmWithdrawal: (String) -> Unit,
     onCheckLatestStatus: (String) -> Unit,
     onExitApp: () -> Unit,
+    onOpenOrganizerRequests: (String) -> Unit,
+    onApproveRequest: (String, String) -> Unit,
     onUnauthenticatedSession: (() -> Unit)? = null,
     onAgeRestrictedSession: (() -> Unit)? = null,
     onOpenDobCorrection: (() -> Unit)? = null,
@@ -123,7 +125,8 @@ fun ConnectedMeetupApp(
         return
     }
 
-    val topBarTitle = if (activeMeetup != null) "Meetup" else uiState.selectedTab.label
+    val topBarTitle = if (uiState.showOrganizerRequests) "Requests"
+        else if (activeMeetup != null) "Meetup" else uiState.selectedTab.label
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -133,8 +136,12 @@ fun ConnectedMeetupApp(
                 title = topBarTitle,
                 showBack = activeMeetup != null,
                 onBackClick = onBack,
-                onRefreshClick = onRefresh,
-                showRefresh = activeMeetup == null && !uiState.isLoading,
+                onRefreshClick = {
+                    if (uiState.showOrganizerRequests && activeMeetup != null) onOpenOrganizerRequests(activeMeetup.planId)
+                    else onRefresh()
+                },
+                showRefresh = !uiState.isLoading && (!uiState.showOrganizerRequests ||
+                    (!uiState.isLoadingRequests && uiState.approvingRequestId == null)),
             )
         },
         bottomBar = {
@@ -150,7 +157,11 @@ fun ConnectedMeetupApp(
                 .padding(innerPadding)
                 .background(DayPalette.SurfaceWhite),
         ) {
-            if (activeMeetup != null) {
+            if (activeMeetup != null && uiState.showOrganizerRequests) {
+                OrganizerRequestsScreen(uiState,
+                    onRefresh = { onOpenOrganizerRequests(activeMeetup.planId) },
+                    onApprove = { onApproveRequest(activeMeetup.planId, it) })
+            } else if (activeMeetup != null) {
                 MeetupDetailScreen(
                     meetup = activeMeetup,
                     actionBanner = uiState.actionBanner,
@@ -158,6 +169,7 @@ fun ConnectedMeetupApp(
                     onExpressInterest = { onExpressInterest(activeMeetup.planId) },
                     onOpenWithdrawConfirmation = { onOpenWithdrawConfirmation(activeMeetup.planId) },
                     onCheckLatestStatus = { onCheckLatestStatus(activeMeetup.planId) },
+                    onReviewRequests = { onOpenOrganizerRequests(activeMeetup.planId) },
                 )
             } else {
                 when (uiState.selectedTab) {
@@ -414,6 +426,16 @@ private fun MyActivityScreen(
             .padding(horizontal = 16.dp),
     ) {
         Spacer(modifier = Modifier.height(20.dp))
+        val hosted = uiState.meetups.filter { it.isOrganizer }
+        if (hosted.isNotEmpty()) {
+            Text("Meetups you organize", modifier = Modifier.semantics { heading() },
+                style = DayTypography.CardTitle)
+            Spacer(Modifier.height(12.dp))
+            hosted.forEach { meetup ->
+                MeetupCard(meetup, onClick = { onOpenMeetup(meetup) })
+                Spacer(Modifier.height(12.dp))
+            }
+        }
         Text(
             text = "Your requests",
             modifier = Modifier.semantics { heading() },
@@ -515,6 +537,7 @@ private fun MeetupDetailScreen(
     onExpressInterest: () -> Unit,
     onOpenWithdrawConfirmation: () -> Unit,
     onCheckLatestStatus: () -> Unit,
+    onReviewRequests: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -550,6 +573,8 @@ private fun MeetupDetailScreen(
             }
 
             when {
+                meetup.isOrganizer -> StatusLine("You organize this meetup",
+                    "Accept a pending request to confirm one guest place.")
                 meetup.status == ParticipationStatus.NO_REQUEST && meetup.isClosed -> {
                     StatusLine(
                         title = "Closed",
@@ -576,11 +601,15 @@ private fun MeetupDetailScreen(
                         title = "Pending",
                         description = "Awaiting organizer approval. No place is reserved.",
                     )
+                    TextButton(onClick = onCheckLatestStatus, enabled = !isSubmitting,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                        Text("Check latest status", color = DayPalette.NavSelectedBlue)
+                    }
                 }
                 meetup.status == ParticipationStatus.APPROVED -> {
                     StatusLine(
                         title = "Approved",
-                        description = "The organizer approved your request.",
+                        description = "Your guest place is confirmed.",
                     )
                 }
                 meetup.status == ParticipationStatus.DECLINED -> {
@@ -646,6 +675,13 @@ private fun MeetupDetailScreen(
         }
 
         when {
+            meetup.isOrganizer -> {
+                Button(onClick = onReviewRequests,
+                    modifier = Modifier.fillMaxWidth().padding(16.dp).defaultMinSize(minHeight = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DayPalette.NavSelectedBlue)) {
+                    Text("Review requests", style = DayTypography.LabelSemiBold.copy(color = DayPalette.SurfaceWhite))
+                }
+            }
             meetup.status == ParticipationStatus.NO_REQUEST && !meetup.isClosed -> {
                 Button(
                     onClick = onExpressInterest,
@@ -727,6 +763,71 @@ private fun MeetupDetailScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OrganizerRequestsScreen(
+    state: MeetupUiState,
+    onRefresh: () -> Unit,
+    onApprove: (String) -> Unit,
+) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text(state.activeMeetup?.title.orEmpty(), style = DayTypography.ScreenTitle,
+            modifier = Modifier.semantics { heading() })
+        Spacer(Modifier.height(16.dp))
+        Text("Only accepted requests reserve a guest place.", style = DayTypography.Body)
+        Spacer(Modifier.height(16.dp))
+        if (state.isLoadingRequests) {
+            CircularProgressIndicator(Modifier.size(32.dp), color = DayPalette.NavSelectedBlue)
+        }
+        state.organizerError?.let {
+            StatusBanner(it)
+            TextButton(onClick = onRefresh, modifier = Modifier.defaultMinSize(minHeight = 48.dp)) {
+                Text("Refresh requests", color = DayPalette.NavSelectedBlue)
+            }
+        }
+        state.organizerRequests?.let { inbox ->
+            Text("${inbox.approvedCount} confirmed · ${inbox.placesAvailable} guest places available",
+                style = DayTypography.Secondary, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (inbox.requests.isEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Text("No requests yet.", style = DayTypography.Body)
+            }
+            inbox.requests.forEach { request ->
+                Spacer(Modifier.height(16.dp))
+                Column(Modifier.fillMaxWidth().border(1.dp, DayPalette.BorderSubtle,
+                    RoundedCornerShape(8.dp)).padding(16.dp)) {
+                    Text(if (request.requesterAge == null) request.requesterName
+                        else "${request.requesterName}, ${request.requesterAge}", style = DayTypography.CardTitle)
+                    Spacer(Modifier.height(8.dp))
+                    Text(when (request.status) {
+                        ParticipationStatus.APPROVED -> "Seat confirmed"
+                        ParticipationStatus.PENDING -> "Pending"
+                        ParticipationStatus.DECLINED -> "Declined"
+                        ParticipationStatus.WITHDRAWN -> "Withdrawn"
+                        else -> "Check latest status"
+                    }, style = DayTypography.Body)
+                    if (request.status == ParticipationStatus.PENDING) {
+                        Spacer(Modifier.height(12.dp))
+                        Button(onClick = { onApprove(request.requestId) },
+                            enabled = !state.isLoadingRequests && state.approvingRequestId == null &&
+                                !state.organizerRefreshRequired && inbox.placesAvailable > 0 &&
+                                inbox.derivedLifecycle == com.day.scaffold.meetup.domain.DerivedPlanLifecycle.UPCOMING,
+                            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = DayPalette.NavSelectedBlue)) {
+                            Text(when {
+                                state.approvingRequestId == request.requestId -> "Accepting…"
+                                inbox.derivedLifecycle != com.day.scaffold.meetup.domain.DerivedPlanLifecycle.UPCOMING -> "Meetup closed"
+                                inbox.placesAvailable == 0 -> "Meetup full"
+                                else -> "Accept request"
+                            }, style = DayTypography.LabelSemiBold.copy(color = DayPalette.SurfaceWhite))
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
     }
 }
 

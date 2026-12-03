@@ -51,6 +51,7 @@ data class MeetupSummary(
     val myRequestId: String?,
     val status: ParticipationStatus,
     val hasUnresolvedWithdrawal: Boolean = false,
+    val isOrganizer: Boolean = false,
 ) {
     val availabilitySummary: String
         get() {
@@ -65,6 +66,7 @@ data class MeetupSummary(
         get() = derivedLifecycle != DerivedPlanLifecycle.UPCOMING
 
     fun listStatusLabel(): String = when {
+        isOrganizer -> "Organizer"
         status == ParticipationStatus.PENDING && hasUnresolvedWithdrawal ->
             "Withdrawal unresolved · Check status"
         status == ParticipationStatus.NO_REQUEST && isClosed ->
@@ -103,12 +105,31 @@ sealed interface MeetupResult<out T> {
     data class Failure(val error: MeetupFailure) : MeetupResult<Nothing>
 }
 
+data class OrganizerRequest(
+    val requestId: String,
+    val requesterName: String,
+    val requesterAge: Int?,
+    val status: ParticipationStatus,
+)
+
+data class OrganizerRequests(
+    val planId: String,
+    val capacity: Int,
+    val approvedCount: Int,
+    val placesAvailable: Int,
+    val derivedLifecycle: DerivedPlanLifecycle,
+    val version: Long,
+    val requests: List<OrganizerRequest>,
+)
+
 interface MeetupRepository {
     suspend fun fetchMeetups(): MeetupResult<List<MeetupSummary>>
     suspend fun fetchMeetupDetail(planId: String): MeetupResult<MeetupSummary>
     suspend fun expressInterest(planId: String): MeetupResult<MeetupSummary>
     suspend fun checkLatestRequestStatus(planId: String): MeetupResult<MeetupSummary>
     suspend fun withdrawRequest(planId: String, requestId: String): MeetupResult<MeetupSummary>
+    suspend fun fetchOrganizerRequests(planId: String): MeetupResult<OrganizerRequests>
+    suspend fun approveRequest(planId: String, requestId: String): MeetupResult<OrganizerRequests>
 }
 
 interface UnresolvedWithdrawalStore {
