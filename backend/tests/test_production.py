@@ -132,6 +132,52 @@ def test_invalid_trusted_proxy_cidr_is_rejected() -> None:
         load_settings(_env(DAY_TRUSTED_PROXY_CIDRS="10.0.0.0/8,not-a-cidr"))
 
 
+@pytest.mark.parametrize("cidr", ["0.0.0.0/0", "::/0", "10.0.0.0/8,0.0.0.0/0"])
+def test_unrestricted_trusted_proxy_network_is_rejected(cidr: str) -> None:
+    with pytest.raises(ConfigurationError):
+        load_settings(_env(DAY_TRUSTED_PROXY_CIDRS=cidr))
+
+
+def test_directly_built_settings_are_refused_by_the_factory() -> None:
+    from day_backend.production import ProductionSettings
+
+    good = load_settings(BASE_ENV)
+    forged = ProductionSettings(
+        database_url="postgresql://x@h/d",
+        session_pepper=b"short",
+        google_client_ids=(),
+        policy=good.policy,
+        trusted_proxy_cidrs=("0.0.0.0/0",),
+        phone_verification_enabled=False,
+    )
+    with pytest.raises(ConfigurationError):
+        create_production_app(forged, catalog=_ReviewedCatalog(), connect=_no_connect)
+
+
+def test_whatsapp_config_repr_hides_access_token() -> None:
+    from day_backend.adapters.auth_providers import WhatsAppCloudConfig
+
+    assert "tok-secret-123" not in repr(WhatsAppCloudConfig(access_token="tok-secret-123"))
+
+
+def test_google_key_fetch_refuses_redirects(monkeypatch: pytest.MonkeyPatch) -> None:
+    import urllib.error
+
+    from day_backend.adapters import auth_providers
+    from day_backend.application.auth_ports import GoogleVerificationUnavailableError
+
+    handler = auth_providers._RefuseRedirect()
+    assert handler.redirect_request(object(), object(), 302, "Found", {}, "https://evil.example.com") is None
+
+    def fake_open(*_a: object, **_k: object) -> None:
+        raise urllib.error.HTTPError("https://www.googleapis.com/oauth2/v3/certs", 302, "x", {}, None)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(auth_providers._JWKS_OPENER, "open", fake_open)
+    verifier = build_google_verifier(load_settings(BASE_ENV))
+    with pytest.raises(GoogleVerificationUnavailableError):
+        verifier._fetch_jwks()
+
+
 def test_bad_nonce_override_is_rejected() -> None:
     with pytest.raises(ConfigurationError):
         load_settings(_env(DAY_NONCE_MAX_PER_IP_WINDOW="abc"))

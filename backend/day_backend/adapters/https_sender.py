@@ -30,7 +30,12 @@ def post_json_https(
 ) -> tuple[int, Mapping[str, Any]]:
     """POST JSON and return ``(status, body)``. Network failures raise ``OSError``/``TimeoutError``."""
     parts = urllib.parse.urlsplit(url)
-    if parts.scheme != "https" or parts.hostname not in ALLOWED_HOSTS or parts.port not in (None, 443):
+    if (
+        parts.scheme != "https"
+        or parts.hostname not in ALLOWED_HOSTS
+        or parts.port not in (None, 443)
+        or "@" in parts.netloc
+    ):
         raise ValueError("Refusing to send to a non-allow-listed destination.")
     request = urllib.request.Request(
         url,
@@ -43,10 +48,17 @@ def post_json_https(
             status, raw = resp.status, resp.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         status, raw = exc.code, exc.read(MAX_RESPONSE_BYTES + 1)
+    ok = 200 <= status < 300
     if len(raw) > MAX_RESPONSE_BYTES:
+        if ok:
+            raise OSError("Oversized success response; delivery result is unknown.")
         return status, {}
     try:
         body = json.loads(raw.decode("utf-8"))
     except ValueError:
+        body = None
+    if not isinstance(body, Mapping):
+        if ok:
+            raise OSError("Malformed success response; delivery result is unknown.")
         return status, {}
-    return status, body if isinstance(body, Mapping) else {}
+    return status, body

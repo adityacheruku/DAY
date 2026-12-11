@@ -58,6 +58,9 @@ _OTP_POLICY_ENV = {
 }
 
 
+_VALIDATED = object()  # set only by load_settings, so settings built by hand are refused
+
+
 class ConfigurationError(Exception):
     """Raised for missing or unsafe configuration. Messages name settings, never values."""
 
@@ -79,6 +82,7 @@ class ProductionSettings:
     trusted_proxy_cidrs: tuple[str, ...]
     phone_verification_enabled: bool
     whatsapp: WhatsAppSettings | None = field(default=None, repr=False)
+    _issued_by: object = field(default=None, repr=False, compare=False)
 
 
 def _required(environ: Mapping[str, str], name: str) -> str:
@@ -132,10 +136,11 @@ def load_settings(environ: Mapping[str, str]) -> ProductionSettings:
 
     cidrs = tuple(c.strip() for c in environ.get("DAY_TRUSTED_PROXY_CIDRS", "").split(",") if c.strip())
     try:
-        for cidr in cidrs:
-            ipaddress.ip_network(cidr, strict=False)
+        networks = [ipaddress.ip_network(cidr, strict=False) for cidr in cidrs]
     except ValueError:
         raise ConfigurationError("DAY_TRUSTED_PROXY_CIDRS contains an invalid CIDR.") from None
+    if any(net.prefixlen == 0 for net in networks):
+        raise ConfigurationError("DAY_TRUSTED_PROXY_CIDRS must not trust every address.")
 
     policy_args: dict[str, Any] = {
         "session_ttl_days": _int(environ, "DAY_AUTH_SESSION_TTL_DAYS"),
@@ -166,6 +171,7 @@ def load_settings(environ: Mapping[str, str]) -> ProductionSettings:
         trusted_proxy_cidrs=cidrs,
         phone_verification_enabled=phone_on,
         whatsapp=whatsapp,
+        _issued_by=_VALIDATED,
     )
 
 
@@ -218,8 +224,8 @@ def create_production_app(
     ``connect`` opens one new PostgreSQL connection per call. It is supplied by the caller because
     the PostgreSQL driver is not yet a runtime dependency (see foundation boundary tests).
     """
-    if not isinstance(settings, ProductionSettings):
-        raise ConfigurationError("Validated production settings are required.")
+    if not isinstance(settings, ProductionSettings) or settings._issued_by is not _VALIDATED:
+        raise ConfigurationError("Settings must come from load_settings().")
     if (
         catalog is None
         or isinstance(catalog, FixtureCatalog)

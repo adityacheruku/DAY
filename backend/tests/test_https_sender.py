@@ -33,6 +33,10 @@ class _Resp(io.BytesIO):
         "https://graph.facebook.com.evil.com/x",
         "https://graph.facebook.com:8443/x",
         "ftp://graph.facebook.com/x",
+        "https://user@graph.facebook.com/x",
+        "https://user:pw@graph.facebook.com/x",
+        "https://graph.facebook.com@evil.example.com/x",
+        "https://graph.facebook.com./x",
     ],
 )
 def test_refuses_non_allowlisted_destinations(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -58,10 +62,28 @@ def test_uses_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     assert 0 < seen["timeout"] <= 10
 
 
-def test_oversized_response_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_oversized_success_response_is_a_failure_not_a_success(monkeypatch: pytest.MonkeyPatch) -> None:
     big = b'{"a":"' + b"x" * (MAX_RESPONSE_BYTES + 10) + b'"}'
     monkeypatch.setattr(https_sender._OPENER, "open", lambda *a, **k: _Resp(big))
-    assert post_json_https(GOOD, {}, {}) == (200, {})
+    with pytest.raises(OSError):
+        post_json_https(GOOD, {}, {})
+
+
+@pytest.mark.parametrize("body", [b"not json", b"[1,2]", b""])
+def test_malformed_success_response_is_a_failure(monkeypatch: pytest.MonkeyPatch, body: bytes) -> None:
+    monkeypatch.setattr(https_sender._OPENER, "open", lambda *a, **k: _Resp(body))
+    with pytest.raises(OSError):
+        post_json_https(GOOD, {}, {})
+
+
+def test_oversized_error_response_keeps_its_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    big = b"x" * (MAX_RESPONSE_BYTES + 10)
+
+    def fake_open(*_a: object, **_k: object) -> None:
+        raise urllib.error.HTTPError(GOOD, 500, "x", {}, io.BytesIO(big))  # type: ignore[arg-type]
+
+    monkeypatch.setattr(https_sender._OPENER, "open", fake_open)
+    assert post_json_https(GOOD, {}, {}) == (500, {})
 
 
 def test_http_error_status_is_returned(monkeypatch: pytest.MonkeyPatch) -> None:

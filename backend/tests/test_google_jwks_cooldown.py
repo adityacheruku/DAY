@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 import jwt
 import pytest
 
+from day_backend.adapters import auth_providers
 from day_backend.adapters.auth_providers import GoogleOAuthConfig, JwksGoogleTokenVerifier
 from day_backend.application.auth_ports import (
     GoogleVerificationError,
@@ -199,7 +200,7 @@ class _FakeResponse:
 
 def _network_verifier(monkeypatch, body: bytes) -> tuple[JwksGoogleTokenVerifier, _FakeResponse]:
     resp = _FakeResponse(body)
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: resp)
+    monkeypatch.setattr(auth_providers._JWKS_OPENER, "open", lambda *a, **k: resp)
     verifier = JwksGoogleTokenVerifier(
         GoogleOAuthConfig(allowed_client_ids=(CLIENT_ID,), network_fetch_enabled=True),
     )
