@@ -32,7 +32,7 @@ class AccessStatusResponse(BaseModel):
     verification_state: str
     correction_retry_supported: bool
     appeal_supported: bool
-    display_name: str
+    display_name: str | None
     declared_age: int | None
 
 

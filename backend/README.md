@@ -84,8 +84,13 @@ If startup fails, check socket access, the server version, the architecture and 
 | `DAY_NONCE_RATE_WINDOW_SECONDS` | 3600 | 60-86400 |
 | `DAY_NONCE_PURGE_BATCH` | 200 | 1-1000 |
 | `DAY_NONCE_PURGE_GRACE_SECONDS` | 3600 | 0-86400 |
+| `DAY_NONCE_GOOGLE_SIGNIN_MAX_PER_IP_WINDOW` | 10 | 1-1000 |
 
 Impact: users sharing one mobile-network IP share the IP budget, so a busy shared IP can be blocked for up to one window. Watch 429s on this route and raise `DAY_NONCE_MAX_PER_IP_WINDOW` if real users are hit. Real production startup must call `nonce_policy_overrides_from_env` the same way (none exists yet). IPv6 clients are budgeted by their /64 and IPv4-mapped IPv6 by the IPv4 address. The `DAY_NONCE_*` loader is wired only into `dev_slice_server.py`; a production entry point must apply it itself. If the trusted-proxy list is wrong or empty behind a proxy, all users share one bucket, so 10 recovery nonces per hour would block everyone: verify the proxy config before launch. A client can use up to twice the limit across a window boundary. There is no global cap on purpose: one attacker could fill it and block recovery for everyone.
+
+### Google-first pilot sign-in (issue #61, D-046)
+
+Only while `DAY_PHONE_VERIFICATION_ENABLED=false` (`AuthPolicyConfig.phone_verification_required=False`): `POST /auth/v1/signin/google/nonce` and `POST /auth/v1/signin/google` create or sign in a Google-only account with no profile, and `POST /auth/v1/profile/complete` sets name, private date of birth and the 18+ declaration once. Until then the access state is `profile_incomplete`: browsing meetups works, joining is blocked. The Google nonce has its own per-IP budget (`DAY_NONCE_GOOGLE_SIGNIN_MAX_PER_IP_WINDOW`). OTP request routes refuse immediately while phone verification is off. With the setting on, the Google sign-in routes return `403 google_signin_disabled` and behavior is unchanged. **Do not turn phone verification on while Google-only accounts exist until issue #66 (add a phone to a Google-only account) is merged.**
 
 ## Opt-in foundation checks
 

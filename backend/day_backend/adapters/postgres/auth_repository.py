@@ -101,9 +101,11 @@ def _row_to_account(row: tuple[Any, ...]) -> AccountRecord:
         account_id=str(account_id),
         phone_hash=str(phone_hash) if phone_hash is not None else None,
         phone_verified_at=_to_utc(phone_verified_at) if phone_verified_at is not None else None,
-        display_name=str(display_name),
-        declared_dob=declared_dob if isinstance(declared_dob, date) else declared_dob,
-        declaration_accepted_at=_to_utc(declaration_accepted_at),
+        display_name=str(display_name) if display_name is not None else None,
+        declared_dob=declared_dob,
+        declaration_accepted_at=(
+            _to_utc(declaration_accepted_at) if declaration_accepted_at is not None else None
+        ),
         onboarding_complete=bool(onboarding_complete),
         created_at=_to_utc(created_at),
         updated_at=_to_utc(updated_at),
@@ -301,6 +303,38 @@ class PgAuthTransaction:
         ).fetchone()
         assert row is not None
         return _row_to_account(row)
+
+    def insert_account_without_profile(
+        self, *, account_id: str, created_at: datetime
+    ) -> AccountRecord:
+        row = self._conn.execute(
+            "INSERT INTO accounts "
+            "(account_id, phone_hash, phone_verified_at, display_name, declared_dob, "
+            "declaration_accepted_at, onboarding_complete, created_at, updated_at) "
+            "VALUES (%s::uuid, NULL, NULL, NULL, NULL, NULL, false, %s, %s) "
+            f"RETURNING {_ACCOUNT_COLS}",
+            (account_id, created_at, created_at),
+        ).fetchone()
+        if row is None:
+            raise AuthPersistenceError("Account insert returned no row")
+        return _row_to_account(row)
+
+    def set_account_profile_if_missing(
+        self,
+        *,
+        account_id: str,
+        display_name: str,
+        declared_dob: date,
+        declaration_accepted_at: datetime,
+    ) -> AccountRecord | None:
+        row = self._conn.execute(
+            "UPDATE accounts SET display_name = %s, declared_dob = %s, "
+            "declaration_accepted_at = %s, updated_at = %s "
+            "WHERE account_id = %s::uuid AND display_name IS NULL "
+            f"RETURNING {_ACCOUNT_COLS}",
+            (display_name, declared_dob, declaration_accepted_at, declaration_accepted_at, account_id),
+        ).fetchone()
+        return _row_to_account(row) if row is not None else None
 
     def set_account_verified_phone(
         self, *, account_id: str, phone_hash: str, verified_at: datetime
@@ -502,7 +536,7 @@ class PgAuthTransaction:
         rows = self._conn.execute(
             "DELETE FROM otp_abuse_limits WHERE ctid IN ("
             "SELECT ctid FROM otp_abuse_limits "
-            "WHERE scope_kind IN ('nonce_ip', 'nonce_acct') AND window_start < %s "
+            "WHERE scope_kind IN ('nonce_ip', 'nonce_acct', 'nonce_signin') AND window_start < %s "
             "LIMIT %s FOR UPDATE SKIP LOCKED) RETURNING scope_kind",
             (cutoff, limit),
         ).fetchall()

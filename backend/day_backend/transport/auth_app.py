@@ -30,6 +30,8 @@ from day_backend.transport.auth_schemas import (
     BackupSetupResponse,
     DobCorrectionRequest,
     DobCorrectionResponse,
+    GoogleSigninRequest,
+    GoogleSigninResponse,
     DobCorrectionStatusPayload,
     LinkGoogleRequest,
     OnboardingPhoneVerifyResponse,
@@ -41,6 +43,8 @@ from day_backend.transport.auth_schemas import (
     PhoneReplaceOtpRequest,
     PhoneReplaceRequest,
     PhoneReplaceResponse,
+    ProfileCompleteRequest,
+    ProfileCompleteResponse,
     RecoveryCodesGenerateResponse,
     RecoveryStartRequest,
     RecoveryStartResponse,
@@ -68,6 +72,8 @@ def _auth_error(reason: AuthReason | None) -> HTTPException:
         AuthReason.PHONE_NOT_VERIFIED,
         AuthReason.BACKUP_REQUIRED,
         AuthReason.ONBOARDING_INCOMPLETE,
+        AuthReason.GOOGLE_SIGNIN_DISABLED,
+        AuthReason.PROFILE_INCOMPLETE,
     ):
         status_code = status.HTTP_403_FORBIDDEN
     elif r in (
@@ -83,6 +89,7 @@ def _auth_error(reason: AuthReason | None) -> HTTPException:
         AuthReason.BACKUP_ALREADY_ESTABLISHED,
         AuthReason.OTP_USED,
         AuthReason.UPWARD_AGE_CORRECTION_BLOCKED,
+        AuthReason.PROFILE_ALREADY_COMPLETE,
     ):
         status_code = status.HTTP_409_CONFLICT
     elif r in (
@@ -139,6 +146,9 @@ def _auth_error(reason: AuthReason | None) -> HTTPException:
         AuthReason.RECOVERY_CODE_INVALID: "Recovery code is invalid or already used.",
         AuthReason.RECOVERY_FAILED: "Could not verify recovery credentials.",
         AuthReason.SESSION_SCOPE_INVALID: "This session cannot perform the requested step.",
+        AuthReason.GOOGLE_SIGNIN_DISABLED: "Google sign-in is not available in this environment.",
+        AuthReason.PROFILE_ALREADY_COMPLETE: "Your profile is already complete.",
+        AuthReason.PROFILE_INCOMPLETE: "Complete your profile before this step.",
         AuthReason.BACKUP_ALREADY_ESTABLISHED: "A backup sign-in method is already configured.",
         AuthReason.PERSISTENCE_UNAVAILABLE: "The service is temporarily unavailable.",
         AuthReason.AUTH_POLICY_UNCONFIGURED: "The service is temporarily unavailable.",
@@ -294,6 +304,68 @@ def create_auth_router(
             phone_verified=res.phone_verified,
             next_step="backup_setup",
         )
+
+    @router.post(
+        "/signin/google/nonce",
+        response_model=AuthNonceResponse,
+        responses={403: {"model": ErrorEnvelope}, 429: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+    )
+    def issue_google_signin_nonce(
+        svc: Annotated[AuthService, Depends(_require_auth_service)],
+        client_ip: Annotated[str | None, Depends(_client_ip)],
+    ) -> AuthNonceResponse:
+        res = svc.issue_auth_nonce(purpose="google_signin", client_ip=client_ip)
+        if res.outcome is not AuthOutcome.APPLIED:
+            raise _auth_error(res.reason)
+        assert res.nonce
+        return AuthNonceResponse(nonce=res.nonce, expires_in_seconds=res.expires_in_seconds)
+
+    @router.post(
+        "/signin/google",
+        response_model=GoogleSigninResponse,
+        responses={401: {"model": ErrorEnvelope}, 403: {"model": ErrorEnvelope}, 409: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+    )
+    def signin_with_google(
+        payload: GoogleSigninRequest,
+        svc: Annotated[AuthService, Depends(_require_auth_service)],
+    ) -> GoogleSigninResponse:
+        res = svc.signin_with_google(
+            id_token=payload.id_token,
+            nonce=payload.nonce,
+            device_fingerprint=payload.device_fingerprint,
+        )
+        if res.outcome is not AuthOutcome.APPLIED:
+            raise _auth_error(res.reason)
+        assert res.account_id and res.session_token and res.session_id
+        return GoogleSigninResponse(
+            account_id=res.account_id,
+            session_token=res.session_token,
+            session_id=res.session_id,
+            new_account=res.new_account,
+            next_step="meetups" if res.profile_complete else "profile",
+        )
+
+    @router.post(
+        "/profile/complete",
+        response_model=ProfileCompleteResponse,
+        responses={400: {"model": ErrorEnvelope}, 401: {"model": ErrorEnvelope}, 403: {"model": ErrorEnvelope}, 409: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+    )
+    def complete_profile(
+        payload: ProfileCompleteRequest,
+        actor: Annotated[AuthenticatedActor, Depends(_authenticate)],
+        svc: Annotated[AuthService, Depends(_require_auth_service)],
+    ) -> ProfileCompleteResponse:
+        res = svc.complete_profile(
+            account_id=actor.actor_id,
+            session_scope=actor.session_scope,
+            display_name=payload.display_name,
+            declared_dob=payload.declared_dob,
+            adult_declaration_accepted=payload.adult_declaration_accepted,
+        )
+        if res.outcome is not AuthOutcome.APPLIED:
+            raise _auth_error(res.reason)
+        assert res.calculated_age is not None
+        return ProfileCompleteResponse(calculated_age=res.calculated_age)
 
     @router.post(
         "/auth/nonce",
@@ -493,7 +565,7 @@ def create_auth_router(
             )
         actor = res.actor
         eligible = (
-            actor.mobile_verified
+            (actor.mobile_verified or not actor.phone_verification_required)
             and actor.adult_declaration_accepted
             and actor.backup_established
             and actor.backup_verified

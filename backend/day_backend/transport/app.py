@@ -31,6 +31,7 @@ from day_backend.transport.auth import (
     FailClosedAccessBoundary,
     SessionAccessBoundary,
     VerificationState,
+    require_browse_actor,
     require_eligible_actor,
 )
 from day_backend.transport.auth_app import create_auth_router
@@ -328,6 +329,22 @@ def create_slice_app(
                 ).model_dump(),
             ) from None
 
+    def _require_browse(
+        actor: Annotated[AuthenticatedActor, Depends(_authenticate_actor)],
+    ) -> AuthenticatedActor:
+        try:
+            return require_browse_actor(actor)
+        except AccessEligibilityError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=ErrorEnvelope(
+                    code=exc.code,
+                    message=exc.message,
+                    retry_supported=exc.retry_supported,
+                    appeal_supported=exc.appeal_supported,
+                ).model_dump(),
+            ) from None
+
     def _require_service() -> MeetupParticipationService:
         if service is None:
             raise HTTPException(
@@ -352,7 +369,7 @@ def create_slice_app(
         actor: Annotated[AuthenticatedActor, Depends(_authenticate_actor)],
     ) -> AccessStatusResponse:
         eligible = (
-            actor.mobile_verified
+            (actor.mobile_verified or not actor.phone_verification_required)
             and actor.adult_declaration_accepted
             and actor.backup_established
             and actor.backup_verified
@@ -383,7 +400,7 @@ def create_slice_app(
         },
     )
     def list_fixture_meetups(
-        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        actor: Annotated[AuthenticatedActor, Depends(_require_browse)],
         svc: Annotated[MeetupParticipationService, Depends(_require_service)],
     ) -> MeetupListResponse:
         res = svc.list_meetups_for_actor(actor_id=actor.actor_id)
@@ -408,7 +425,7 @@ def create_slice_app(
     )
     def get_fixture_meetup_detail(
         plan_id: str,
-        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        actor: Annotated[AuthenticatedActor, Depends(_require_browse)],
         svc: Annotated[MeetupParticipationService, Depends(_require_service)],
     ) -> MeetupDetailResponse:
         try:

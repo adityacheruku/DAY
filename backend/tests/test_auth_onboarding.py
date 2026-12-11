@@ -148,6 +148,19 @@ class _AuthTx:
         self._st.accounts[account_id] = rec
         return rec
 
+    def insert_account_without_profile(self, *, account_id: str, created_at: datetime) -> AccountRecord:
+        rec = AccountRecord(account_id, None, None, None, None, None, False, created_at, created_at)
+        self._st.accounts[account_id] = rec
+        return rec
+
+    def set_account_profile_if_missing(self, *, account_id: str, display_name: str, declared_dob: date, declaration_accepted_at: datetime) -> AccountRecord | None:
+        acc = self._st.accounts[account_id]
+        if acc.display_name is not None:
+            return None
+        updated = replace(acc, display_name=display_name, declared_dob=declared_dob, declaration_accepted_at=declaration_accepted_at, updated_at=declaration_accepted_at)
+        self._st.accounts[account_id] = updated
+        return updated
+
     def set_account_verified_phone(self, *, account_id: str, phone_hash: str, verified_at: datetime) -> AccountRecord:
         existing = self.find_account_by_phone_hash(phone_hash)
         if existing is not None and existing.account_id != account_id:
@@ -269,7 +282,7 @@ class _AuthTx:
         return len(doomed)
 
     def purge_old_nonce_counters(self, *, cutoff: datetime, limit: int) -> int:
-        doomed = [k for k in self._st.abuse_limits if k[0] in ("nonce_ip", "nonce_acct") and k[2] < cutoff][:limit]
+        doomed = [k for k in self._st.abuse_limits if k[0] in ("nonce_ip", "nonce_acct", "nonce_signin") and k[2] < cutoff][:limit]
         for k in doomed:
             del self._st.abuse_limits[k]
         return len(doomed)

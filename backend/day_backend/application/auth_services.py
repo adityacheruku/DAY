@@ -67,6 +67,7 @@ class VerificationStatus(Enum):
     PHONE_UNVERIFIED = "phone_unverified"
     AGE_DECLARATION_REQUIRED = "age_declaration_required"
     AGE_RESTRICTED = "age_restricted"
+    PROFILE_INCOMPLETE = "profile_incomplete"
     BACKUP_REQUIRED = "backup_required"
     NEW_DEVICE_BACKUP_REQUIRED = "new_device_backup_required"
     RECOVERY_RESTRICTED = "recovery_restricted"
@@ -84,7 +85,7 @@ class DobCorrectionStatusSummary:
 @dataclass(frozen=True)
 class VerifiedActorView:
     actor_id: str
-    display_name: str
+    display_name: str | None
     declared_age: int | None
     mobile_verified: bool
     adult_declaration_accepted: bool
@@ -94,6 +95,7 @@ class VerifiedActorView:
     backup_established: bool
     backup_verified: bool
     latest_dob_correction: DobCorrectionStatusSummary | None = None
+    phone_verification_required: bool = True
 
 
 @dataclass(frozen=True)
@@ -122,8 +124,14 @@ class AuthPolicyConfig:
     nonce_rate_window_seconds: int = 3600
     nonce_purge_batch: int = 200
     nonce_purge_grace_seconds: int = 3600
+    # D-046: when False (invited pilot) a verified mobile is not required for meetup access and
+    # Google-first sign-in is available. True keeps the D-004 behavior unchanged.
+    phone_verification_required: bool = True
+    google_signin_nonce_max_per_ip_window: int = 10
 
     def __post_init__(self) -> None:
+        if not (1 <= self.google_signin_nonce_max_per_ip_window <= 1000):
+            raise ValueError("google_signin_nonce_max_per_ip_window must be between 1 and 1000.")
         if not (1 <= self.nonce_max_per_ip_window <= 1000):
             raise ValueError("nonce_max_per_ip_window must be between 1 and 1000.")
         if not (1 <= self.nonce_max_per_account_window <= 1000):
@@ -214,6 +222,27 @@ class AuthReason(Enum):
     REVIEWER_UNAUTHENTICATED = "reviewer_unauthenticated"
     REVIEWER_FORBIDDEN = "reviewer_forbidden"
     PERSISTENCE_UNAVAILABLE = "persistence_unavailable"
+    GOOGLE_SIGNIN_DISABLED = "google_signin_disabled"
+    PROFILE_ALREADY_COMPLETE = "profile_already_complete"
+    PROFILE_INCOMPLETE = "profile_incomplete"
+
+
+@dataclass(frozen=True)
+class GoogleSigninResult:
+    outcome: AuthOutcome
+    account_id: str | None = None
+    session_token: str | None = None
+    session_id: str | None = None
+    new_account: bool = False
+    profile_complete: bool = False
+    reason: AuthReason | None = None
+
+
+@dataclass(frozen=True)
+class ProfileCompleteResult:
+    outcome: AuthOutcome
+    calculated_age: int | None = None
+    reason: AuthReason | None = None
 
 
 @dataclass(frozen=True)
@@ -516,6 +545,9 @@ class AuthService:
                 outcome=AuthOutcome.REJECTED,
                 reason=AuthReason.AUTH_POLICY_UNCONFIGURED,
             )
+        if not policy.phone_verification_required:
+            # D-046 / #64 R6: phone verification is off, so refuse before any database work.
+            return OtpRequestResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.SMS_UNAVAILABLE)
         if session_scope != "onboarding":
             return OtpRequestResult(
                 outcome=AuthOutcome.REJECTED,
@@ -681,15 +713,20 @@ class AuthService:
                 outcome=AuthOutcome.REJECTED,
                 reason=AuthReason.AUTH_POLICY_UNCONFIGURED,
             )
-        if purpose not in ("link_google", "new_device_backup", "recovery_start"):
+        if purpose not in ("link_google", "new_device_backup", "recovery_start", "google_signin"):
             return NonceResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.INVALID_INPUT)
+        if purpose == "google_signin" and policy.phone_verification_required:
+            return NonceResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.GOOGLE_SIGNIN_DISABLED)
         if purpose in ("link_google", "new_device_backup") and account_id is None:
             return NonceResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.SESSION_SCOPE_INVALID)
 
         # Budget key: anonymous recovery -> hashed client IP (one shared bucket when unknown);
         # authenticated purposes -> hashed account id. Raw values are never stored.
-        if purpose == "recovery_start":
-            scope_kind, limit = "nonce_ip", policy.nonce_max_per_ip_window
+        if purpose in ("recovery_start", "google_signin"):
+            if purpose == "google_signin":
+                scope_kind, limit = "nonce_signin", policy.google_signin_nonce_max_per_ip_window
+            else:
+                scope_kind, limit = "nonce_ip", policy.nonce_max_per_ip_window
             ip = _nonce_ip_bucket(client_ip)
             scope_key = (
                 hmac_digest(self._pepper, "nonce-ip", ip)
@@ -738,6 +775,157 @@ class AuthService:
             return NonceResult(
                 outcome=AuthOutcome.CONTENTION,
                 reason=AuthReason.PERSISTENCE_UNAVAILABLE,
+            )
+
+    def signin_with_google(
+        self,
+        *,
+        id_token: str,
+        nonce: str,
+        device_fingerprint: str | None = None,
+    ) -> GoogleSigninResult:
+        """Google-first sign-in (D-046): existing link -> session; new sub -> new account."""
+        policy = self._require_policy()
+        if policy is None:
+            return GoogleSigninResult(
+                outcome=AuthOutcome.REJECTED, reason=AuthReason.AUTH_POLICY_UNCONFIGURED
+            )
+        if policy.phone_verification_required:
+            return GoogleSigninResult(
+                outcome=AuthOutcome.REJECTED, reason=AuthReason.GOOGLE_SIGNIN_DISABLED
+            )
+        try:
+            identity = self._google.verify(id_token, expected_nonce=nonce)
+        except GoogleVerificationUnavailableError:
+            return GoogleSigninResult(
+                outcome=AuthOutcome.REJECTED, reason=AuthReason.GOOGLE_UNAVAILABLE
+            )
+        except GoogleVerificationError:
+            return GoogleSigninResult(
+                outcome=AuthOutcome.REJECTED, reason=AuthReason.GOOGLE_VERIFICATION_FAILED
+            )
+
+        try:
+            with self._uow.write_transaction() as tx:
+                now = tx.read_clock()
+                if not tx.consume_auth_nonce(
+                    nonce=nonce, account_id=None, purpose="google_signin", used_at=now
+                ):
+                    return GoogleSigninResult(
+                        outcome=AuthOutcome.REJECTED, reason=AuthReason.NONCE_INVALID
+                    )
+                account = tx.find_account_by_google_sub(identity.sub)
+                new_account = account is None
+                if account is None:
+                    account = tx.insert_account_without_profile(
+                        account_id=str(uuid.uuid4()), created_at=now
+                    )
+                    tx.insert_google_link(
+                        account_id=account.account_id,
+                        google_sub=identity.sub,
+                        nonce_used=nonce,
+                        linked_at=now,
+                    )
+                    tx.upsert_backup_method(
+                        account_id=account.account_id, method="google", established_at=now
+                    )
+                    tx.mark_onboarding_complete(account.account_id, now)
+                session, token = self._issue_session(
+                    tx,
+                    account_id=account.account_id,
+                    session_scope="full",
+                    backup_verified=True,
+                    device_fingerprint=device_fingerprint,
+                    now=now,
+                    policy=policy,
+                )
+                return GoogleSigninResult(
+                    outcome=AuthOutcome.APPLIED,
+                    account_id=account.account_id,
+                    session_token=token,
+                    session_id=session.session_id,
+                    new_account=new_account,
+                    profile_complete=account.declared_dob is not None,
+                )
+        except AuthDuplicateError:
+            # Two first sign-ins with the same Google subject raced; the caller retries.
+            return GoogleSigninResult(
+                outcome=AuthOutcome.CONTENTION, reason=AuthReason.PERSISTENCE_UNAVAILABLE
+            )
+        except AuthPersistenceError:
+            return GoogleSigninResult(
+                outcome=AuthOutcome.CONTENTION, reason=AuthReason.PERSISTENCE_UNAVAILABLE
+            )
+
+    def complete_profile(
+        self,
+        *,
+        account_id: str,
+        session_scope: str,
+        display_name: str,
+        declared_dob: date,
+        adult_declaration_accepted: bool,
+    ) -> ProfileCompleteResult:
+        """Set name, private DOB and 18+ declaration together, once, with the existing age rules."""
+        if self._require_policy() is None:
+            return ProfileCompleteResult(
+                outcome=AuthOutcome.REJECTED, reason=AuthReason.AUTH_POLICY_UNCONFIGURED
+            )
+        if session_scope != "full":
+            return ProfileCompleteResult(
+                outcome=AuthOutcome.REJECTED, reason=AuthReason.SESSION_SCOPE_INVALID
+            )
+        if not adult_declaration_accepted:
+            return ProfileCompleteResult(
+                outcome=AuthOutcome.REJECTED, reason=AuthReason.ADULT_DECLARATION_REQUIRED
+            )
+        cleaned_name = display_name.strip()
+        if not cleaned_name or len(cleaned_name) > 100:
+            return ProfileCompleteResult(
+                outcome=AuthOutcome.REJECTED, reason=AuthReason.INVALID_DISPLAY_NAME
+            )
+        try:
+            with self._uow.write_transaction() as tx:
+                account = tx.find_account_by_id_for_update(account_id)
+                now = tx.read_clock()
+                if account is None:
+                    return ProfileCompleteResult(
+                        outcome=AuthOutcome.REJECTED, reason=AuthReason.ACCOUNT_NOT_FOUND
+                    )
+                if account.declared_dob is not None:
+                    return ProfileCompleteResult(
+                        outcome=AuthOutcome.REJECTED, reason=AuthReason.PROFILE_ALREADY_COMPLETE
+                    )
+                age_eval = evaluate_age_declaration(declared_dob, now)
+                if age_eval.kind is AgeKind.REJECTED:
+                    reason_map = {
+                        "underage": AuthReason.UNDERAGE,
+                        "invalid_dob": AuthReason.INVALID_DOB,
+                        "future_dob": AuthReason.FUTURE_DOB,
+                    }
+                    return ProfileCompleteResult(
+                        outcome=AuthOutcome.REJECTED,
+                        reason=reason_map.get(
+                            age_eval.reason.value if age_eval.reason else "",
+                            AuthReason.INVALID_DOB,
+                        ),
+                    )
+                updated = tx.set_account_profile_if_missing(
+                    account_id=account_id,
+                    display_name=cleaned_name,
+                    declared_dob=declared_dob,
+                    declaration_accepted_at=now,
+                )
+                if updated is None:
+                    return ProfileCompleteResult(
+                        outcome=AuthOutcome.REJECTED, reason=AuthReason.PROFILE_ALREADY_COMPLETE
+                    )
+                return ProfileCompleteResult(
+                    outcome=AuthOutcome.APPLIED, calculated_age=age_eval.calculated_age
+                )
+        except AuthPersistenceError:
+            return ProfileCompleteResult(
+                outcome=AuthOutcome.CONTENTION, reason=AuthReason.PERSISTENCE_UNAVAILABLE
             )
 
     def link_google_backup(
@@ -1025,6 +1213,9 @@ class AuthService:
                 outcome=AuthOutcome.REJECTED,
                 reason=AuthReason.AUTH_POLICY_UNCONFIGURED,
             )
+        if not policy.phone_verification_required:
+            # D-046 / #64 R6: phone verification is off, so refuse before any database work.
+            return OtpRequestResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.SMS_UNAVAILABLE)
         resolved_channel = self._resolve_channel(channel, policy)
         if resolved_channel is None:
             return OtpRequestResult(
@@ -1429,6 +1620,9 @@ class AuthService:
             return OtpRequestResult(
                 outcome=AuthOutcome.REJECTED, reason=AuthReason.AUTH_POLICY_UNCONFIGURED
             )
+        if not policy.phone_verification_required:
+            # D-046 / #64 R6: phone verification is off, so refuse before any database work.
+            return OtpRequestResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.SMS_UNAVAILABLE)
         if session_scope != "recovery_restricted":
             return OtpRequestResult(
                 outcome=AuthOutcome.REJECTED, reason=AuthReason.SESSION_SCOPE_INVALID
@@ -1606,11 +1800,15 @@ class AuthService:
                 backup_established = backup is not None
                 phone_verified = account.phone_hash is not None and account.phone_verified_at is not None
 
+                phone_required = self._policy is None or self._policy.phone_verification_required
+                profile_missing = account.declared_dob is None
                 today = now.astimezone(timezone.utc).date()
-                age_eval = evaluate_age_declaration(account.declared_dob, now)
+                age_eval = (
+                    None if profile_missing else evaluate_age_declaration(account.declared_dob, now)
+                )
                 calculated_age = (
                     compute_age_years(account.declared_dob, today)
-                    if account.declared_dob <= today
+                    if not profile_missing and account.declared_dob <= today
                     else None
                 )
                 latest_dob = tx.find_latest_dob_correction_request(account.account_id)
@@ -1618,8 +1816,10 @@ class AuthService:
 
                 if session.session_scope == "recovery_restricted":
                     state = VerificationStatus.RECOVERY_RESTRICTED
-                elif not phone_verified:
+                elif phone_required and not phone_verified:
                     state = VerificationStatus.PHONE_UNVERIFIED
+                elif profile_missing:
+                    state = VerificationStatus.PROFILE_INCOMPLETE
                 elif account.age_restricted or age_eval.kind is not AgeKind.ACCEPTED:
                     state = VerificationStatus.AGE_RESTRICTED
                 elif not backup_established or not account.onboarding_complete:
@@ -1637,13 +1837,14 @@ class AuthService:
                     display_name=account.display_name,
                     declared_age=calculated_age,
                     mobile_verified=phone_verified,
-                    adult_declaration_accepted=not account.age_restricted,
+                    adult_declaration_accepted=not account.age_restricted and not profile_missing,
                     verification_status=state,
                     session_id=session.session_id,
                     session_scope=session.session_scope,
                     backup_established=backup_established,
                     backup_verified=session.backup_verified,
                     latest_dob_correction=latest_dob_summary,
+                    phone_verification_required=phone_required,
                 )
                 return SessionVerifyResult(
                     outcome=AuthOutcome.APPLIED,
@@ -1768,6 +1969,10 @@ class AuthService:
                     return DobCorrectionResult(
                         outcome=AuthOutcome.REJECTED, reason=AuthReason.ACCOUNT_NOT_FOUND
                     )
+                if account.declared_dob is None:
+                    return DobCorrectionResult(
+                        outcome=AuthOutcome.REJECTED, reason=AuthReason.PROFILE_INCOMPLETE
+                    )
                 today = now.astimezone(timezone.utc).date()
                 if requested_dob > today or requested_dob.year < 1900:
                     return DobCorrectionResult(
@@ -1830,7 +2035,7 @@ class AuthService:
                 account = tx.find_account_by_id(actor_id)
                 if account is None:
                     return None
-                if account.age_restricted:
+                if account.age_restricted or account.declared_dob is None:
                     return PublicActorProfile(display_name="Unavailable", age=None, unavailable=True)
                 age_eval = evaluate_age_declaration(account.declared_dob, now)
                 if age_eval.kind is not AgeKind.ACCEPTED or age_eval.calculated_age is None:
@@ -2311,6 +2516,7 @@ _NONCE_ENV_FIELDS = {
     "DAY_NONCE_RATE_WINDOW_SECONDS": "nonce_rate_window_seconds",
     "DAY_NONCE_PURGE_BATCH": "nonce_purge_batch",
     "DAY_NONCE_PURGE_GRACE_SECONDS": "nonce_purge_grace_seconds",
+    "DAY_NONCE_GOOGLE_SIGNIN_MAX_PER_IP_WINDOW": "google_signin_nonce_max_per_ip_window",
 }
 
 
