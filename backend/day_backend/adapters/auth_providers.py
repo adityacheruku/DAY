@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hmac
 import ipaddress
 import json
@@ -99,6 +99,16 @@ def extract_client_ip(
     return str(peer)
 
 
+class _RefuseRedirect(urllib.request.HTTPRedirectHandler):
+    """The key URL is fixed; a redirect would move the request to an unreviewed destination."""
+
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+
+_JWKS_OPENER = urllib.request.build_opener(_RefuseRedirect)
+
+
 @dataclass(frozen=True)
 class GoogleOAuthConfig:
     """Configuration for maintained-library Google ID-token verification."""
@@ -163,7 +173,7 @@ class JwksGoogleTokenVerifier(GoogleTokenVerifier):
             method="GET",
         )
         try:
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
+            with _JWKS_OPENER.open(req, timeout=5.0) as resp:
                 if resp.status != 200:
                     raise GoogleVerificationUnavailableError("Failed to fetch Google signing keys.")
                 limit = max(1, self._config.max_response_bytes)
@@ -325,7 +335,7 @@ class WhatsAppCloudConfig:
     phone_number_id: str = ""
     template_name: str = ""
     language_code: str = "en"
-    access_token: str = ""
+    access_token: str = field(default="", repr=False)
     api_base_url: str = "https://graph.facebook.com/v21.0"
     sms_fallback_enabled: bool = False
 
