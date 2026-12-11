@@ -75,7 +75,7 @@ If startup fails, check socket access, the server version, the architecture and 
 
 ### Nonce limits and cleanup (issue #25)
 
-`POST /auth/v1/auth/nonce` is budgeted so repeated calls cannot fill `auth_nonces`. `recovery_start` (no login) is counted per hashed client IP; requests with no usable IP share one `unknown` bucket. `link_google` / `new_device_backup` are counted per hashed account id. Over budget returns `429 rate_limited`, and the rejected call still counts. Spoofed `X-Forwarded-For` is ignored unless the peer is in the trusted-proxy list, so set that list before putting a proxy in front. Each successful call also deletes a bounded batch of expired nonces and old nonce counters; with no scheduler, old rows stay until new requests arrive.
+`POST /auth/v1/auth/nonce` is budgeted so repeated calls from one IP (or one account) cannot fill `auth_nonces`. This does not bound total table size against an attacker using many IPs or a large IPv6 range; only the per-bucket budget and bounded cleanup limit growth. `recovery_start` (no login) is counted per hashed client IP; requests with a blank or missing IP share one `unknown` bucket, while a non-IP transport name (`peer:<name>`, set by the server's connection, not the client) gets its own bucket. `link_google` / `new_device_backup` are counted per hashed account id. Over budget returns `429 rate_limited`, and the rejected call still counts. Spoofed `X-Forwarded-For` is ignored unless the peer is in the trusted-proxy list, so set that list before putting a proxy in front. Each successful call also deletes a bounded batch of expired nonces and old nonce counters; with no scheduler, old rows stay until new requests arrive.
 
 | Env var (dev server; restart to apply) | Default | Range |
 |---|---|---|

@@ -358,6 +358,6 @@ Remaining limits: in-memory prototype resets on recreation/process loss; no dura
 
 - **Cause:** unauthenticated `recovery_start` nonces had no budget and nothing ever deleted `auth_nonces`.
 - **Change:** per-IP (`recovery_start`, shared `unknown` bucket when no IP) and per-account budgets via `otp_abuse_limits` scope kinds `nonce_ip` / `nonce_acct` (migration `0005`); 429 `rate_limited` counts persist; bounded purge (batch 200, grace 1h) of expired nonces and counters older than the previous window, run on each successful issue. No global cap (a full cap would block recovery for everyone). Limits are configurable via `DAY_NONCE_*` env vars; see `backend/README.md`.
-- **Pilot defaults (approved 2026-12-11):** 10 nonces per IP per hour; 20 per account per hour; TTL unchanged (300s).
+- **Pilot defaults (approved by owner 2026-12-11):** 10 nonces per IP per hour (approved first); 20 per account per hour (proposed by Claude, approved by owner afterwards the same day); TTL unchanged (300s).
 - **Evidence:** `backend/tests/test_auth_nonce_limits.py`; Postgres concurrency test in `backend/integration_tests/b01/test_auth_postgres.py`.
-- **Limits:** no scheduler, so cleanup depends on traffic; shared mobile IPs share one budget; production startup wiring of the env loader does not exist yet; per-account default (20) was not separately approved.
+- **Limits:** no scheduler, so cleanup depends on traffic; shared mobile IPs share one budget; production startup wiring of the env loader does not exist yet; per-IP limits do not bound total table size against many IPs or a large IPv6 range, and the owner declined a global cap.
