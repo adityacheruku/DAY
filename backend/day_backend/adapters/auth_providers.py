@@ -107,6 +107,9 @@ class GoogleOAuthConfig:
     issuers: tuple[str, ...] = ("https://accounts.google.com", "accounts.google.com")
     jwks_uri: str = "https://www.googleapis.com/oauth2/v3/certs"
     cache_ttl_seconds: int = 300
+    min_fetch_interval_seconds: int = 60
+    max_stale_seconds: int = 3600
+    max_response_bytes: int = 65536
     clock_skew_seconds: int = 30
     network_fetch_enabled: bool = False
 
@@ -127,14 +130,20 @@ class JwksGoogleTokenVerifier(GoogleTokenVerifier):
         *,
         jwks_fetcher: Callable[[], Mapping[str, Any]] | None = None,
         now_provider: Callable[[], float] | None = None,
+        monotonic_provider: Callable[[], float] | None = None,
     ) -> None:
         self._config = config or GoogleOAuthConfig()
         self._jwks_fetcher = jwks_fetcher
         self._custom_now = now_provider is not None
         self._now = now_provider or time.time
+        # Cache age and fetch cooldown use a monotonic clock so wall-clock changes cannot
+        # stall or trigger refreshes. An injected `now_provider` alone also drives it (tests).
+        self._mono = monotonic_provider or now_provider or time.monotonic
         self._lock = threading.Lock()
         self._keys_by_kid: dict[str, Any] = {}
         self._cached_at: float = 0.0
+        self._last_fetch_at: float | None = None
+        self._last_fetch_failed = False
 
     def _is_configured(self) -> bool:
         if not any(cid.strip() for cid in self._config.allowed_client_ids):
@@ -157,7 +166,11 @@ class JwksGoogleTokenVerifier(GoogleTokenVerifier):
             with urllib.request.urlopen(req, timeout=5.0) as resp:
                 if resp.status != 200:
                     raise GoogleVerificationUnavailableError("Failed to fetch Google signing keys.")
-                data = json.loads(resp.read().decode("utf-8"))
+                limit = max(1, self._config.max_response_bytes)
+                raw = resp.read(limit + 1)
+                if len(raw) > limit:
+                    raise GoogleVerificationUnavailableError("Google signing-key response too large.")
+                data = json.loads(raw.decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError) as exc:
             raise GoogleVerificationUnavailableError("Unable to retrieve Google signing keys.") from exc
         if not isinstance(data, Mapping):
@@ -165,7 +178,7 @@ class JwksGoogleTokenVerifier(GoogleTokenVerifier):
         return data
 
     def _load_keys_locked(self, *, force_refresh: bool) -> dict[str, Any]:
-        now = self._now()
+        now = self._mono()
         if (
             not force_refresh
             and self._keys_by_kid
@@ -173,6 +186,35 @@ class JwksGoogleTokenVerifier(GoogleTokenVerifier):
         ):
             return self._keys_by_kid
 
+        # Old keys are only trusted for `max_stale_seconds` after the last good fetch.
+        usable = (
+            self._keys_by_kid
+            if self._keys_by_kid and (now - self._cached_at) <= self._config.max_stale_seconds
+            else {}
+        )
+
+        # Single gate for every network fetch (first load, expired cache, forced refresh):
+        # the token's `kid` is attacker-controlled, so fetches must not scale with requests.
+        if (
+            self._last_fetch_at is not None
+            and (now - self._last_fetch_at) < max(1, self._config.min_fetch_interval_seconds)
+        ):
+            return usable
+        self._last_fetch_at = now
+
+        try:
+            parsed = self._fetch_and_parse_keys()
+        except GoogleVerificationUnavailableError:
+            self._last_fetch_failed = True
+            if usable:
+                return usable  # keep serving recently fetched keys
+            raise
+        self._last_fetch_failed = False
+        self._keys_by_kid = parsed
+        self._cached_at = now
+        return parsed
+
+    def _fetch_and_parse_keys(self) -> dict[str, Any]:
         jwks = self._fetch_jwks()
         raw_keys = jwks.get("keys")
         if not isinstance(raw_keys, list):
@@ -193,19 +235,23 @@ class JwksGoogleTokenVerifier(GoogleTokenVerifier):
 
         if not parsed:
             raise GoogleVerificationUnavailableError("Google JWKS response contained no usable keys.")
-        self._keys_by_kid = parsed
-        self._cached_at = now
         return parsed
 
     def _resolve_signing_key(self, kid: str) -> Any | None:
+        unavailable = "Google signing keys are currently unavailable."
         with self._lock:
             keys = self._load_keys_locked(force_refresh=False)
+            if not keys:
+                raise GoogleVerificationUnavailableError(unavailable)
             key = keys.get(kid)
             if key is not None:
                 return key
-            # Key rotation support: unknown `kid` triggers a single forced refresh.
+            # Key rotation support: unknown `kid` may trigger one refresh, rate limited above.
             refreshed = self._load_keys_locked(force_refresh=True)
-            return refreshed.get(kid)
+            key = refreshed.get(kid)
+            if key is None and self._last_fetch_failed:
+                raise GoogleVerificationUnavailableError(unavailable)
+            return key
 
     def verify(self, id_token: str, *, expected_nonce: str) -> GoogleIdentity:
         if not self._is_configured():
