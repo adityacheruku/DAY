@@ -57,6 +57,10 @@ class _Display:
     venue: str
 
 
+def _no_connect() -> object:
+    raise AssertionError("database connection opened")
+
+
 class _ReviewedCatalog:
     """Stand-in for a reviewed catalog: unknown refs are an error, never fabricated."""
 
@@ -228,12 +232,17 @@ def test_phone_on_builds_real_whatsapp_provider_with_transport() -> None:
 
 def test_factory_requires_a_catalog() -> None:
     with pytest.raises(ConfigurationError):
-        create_production_app(load_settings(BASE_ENV), catalog=None)  # type: ignore[arg-type]
+        create_production_app(load_settings(BASE_ENV), catalog=None, connect=_no_connect)  # type: ignore[arg-type]
+
+
+def test_factory_requires_a_connection_function() -> None:
+    with pytest.raises(ConfigurationError):
+        create_production_app(load_settings(BASE_ENV), catalog=_ReviewedCatalog(), connect=None)  # type: ignore[arg-type]
 
 
 def test_factory_rejects_the_fixture_catalog() -> None:
     with pytest.raises(ConfigurationError):
-        create_production_app(load_settings(BASE_ENV), catalog=DEFAULT_FIXTURE_CATALOG)  # type: ignore[arg-type]
+        create_production_app(load_settings(BASE_ENV), catalog=DEFAULT_FIXTURE_CATALOG, connect=_no_connect)  # type: ignore[arg-type]
 
 
 def test_factory_has_no_external_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -251,12 +260,12 @@ def test_factory_has_no_external_side_effects(monkeypatch: pytest.MonkeyPatch) -
     except ImportError:
         pass
 
-    create_production_app(load_settings(BASE_ENV), catalog=_ReviewedCatalog())
-    create_production_app(load_settings(PHONE_ON_ENV), catalog=_ReviewedCatalog())
+    create_production_app(load_settings(BASE_ENV), catalog=_ReviewedCatalog(), connect=_no_connect)
+    create_production_app(load_settings(PHONE_ON_ENV), catalog=_ReviewedCatalog(), connect=_no_connect)
 
 
 def test_app_has_no_dev_fixture_or_review_routes() -> None:
-    app = create_production_app(load_settings(BASE_ENV), catalog=_ReviewedCatalog())
+    app = create_production_app(load_settings(BASE_ENV), catalog=_ReviewedCatalog(), connect=_no_connect)
     paths = set(app.openapi()["paths"])
     assert "/healthz" in paths
     assert any(p.startswith("/slice/v1/") for p in paths)
@@ -269,7 +278,7 @@ def test_app_has_no_dev_fixture_or_review_routes() -> None:
 
 
 def test_app_rejects_development_identities() -> None:
-    app = create_production_app(load_settings(BASE_ENV), catalog=_ReviewedCatalog())
+    app = create_production_app(load_settings(BASE_ENV), catalog=_ReviewedCatalog(), connect=_no_connect)
     with TestClient(app) as client:
         assert client.get("/healthz").status_code == 200
         assert client.get("/slice/v1/me/access").status_code == 401

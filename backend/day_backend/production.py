@@ -210,17 +210,14 @@ class _ProductionCatalog:
         raise LookupError("Actor profiles come from the account service.")
 
 
-def _lazy_connect(dsn: str) -> Callable[[], Any]:
-    def connect() -> Any:
-        import psycopg
+def create_production_app(
+    settings: ProductionSettings, *, catalog: Any, connect: Callable[[], Any]
+) -> FastAPI:
+    """Compose the app. Opens no connections and calls no providers.
 
-        return psycopg.connect(dsn, connect_timeout=5)
-
-    return connect
-
-
-def create_production_app(settings: ProductionSettings, *, catalog: Any) -> FastAPI:
-    """Compose the app. Opens no connections and calls no providers."""
+    ``connect`` opens one new PostgreSQL connection per call. It is supplied by the caller because
+    the PostgreSQL driver is not yet a runtime dependency (see foundation boundary tests).
+    """
     if not isinstance(settings, ProductionSettings):
         raise ConfigurationError("Validated production settings are required.")
     if (
@@ -230,7 +227,8 @@ def create_production_app(settings: ProductionSettings, *, catalog: Any) -> Fast
     ):
         raise ConfigurationError("A reviewed, non-fixture catalog is required.")
 
-    connect = _lazy_connect(settings.database_url)
+    if not callable(connect):
+        raise ConfigurationError("A database connection function is required.")
     otp_keys = (
         {1: settings.whatsapp.otp_hmac_key}
         if settings.phone_verification_enabled and settings.whatsapp is not None
