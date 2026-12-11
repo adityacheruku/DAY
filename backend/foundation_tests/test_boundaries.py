@@ -10,9 +10,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # Distribution and import names differ for PyYAML.
 TEST_IMPORTS = {
-    "pytest", "httpx2", "psycopg", "yaml", "tests", "integration_tests", "foundation_tests"
+    "pytest", "httpx2", "yaml", "tests", "integration_tests", "foundation_tests"
 }
-TEST_DISTRIBUTIONS = {"pytest", "httpx2", "psycopg", "pyyaml"}
+TEST_DISTRIBUTIONS = {"pytest", "httpx2", "pyyaml"}
 
 
 def _distribution(requirement: str) -> str:
