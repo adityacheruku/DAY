@@ -102,6 +102,7 @@ def test_apply_reapply_and_detect_changed_migration(
             "0003_auth_blockers.sql",
             "0004_invalidate_legacy_otps.sql",
             "0005_auth_nonce_cleanup.sql",
+            "0006_catalog_meetups.sql",
         )
         assert first.skipped_versions == ()
 
@@ -115,6 +116,7 @@ def test_apply_reapply_and_detect_changed_migration(
             "0003_auth_blockers.sql",
             "0004_invalidate_legacy_otps.sql",
             "0005_auth_nonce_cleanup.sql",
+            "0006_catalog_meetups.sql",
         )
 
         # Verify created tables and unique constraints exist on fresh connection.
@@ -153,6 +155,7 @@ def test_apply_reapply_and_detect_changed_migration(
                 "0003_auth_blockers.sql",
                 "0004_invalidate_legacy_otps.sql",
                 "0005_auth_nonce_cleanup.sql",
+                "0006_catalog_meetups.sql",
             )
             assert upg_res.skipped_versions == (
                 "0001_b01_plans_and_requests.sql",

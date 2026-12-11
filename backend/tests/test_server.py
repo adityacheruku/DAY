@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 import subprocess
 import sys
 
@@ -12,26 +10,58 @@ import psycopg
 import pytest
 
 from day_backend.production import ConfigurationError
-from day_backend.server import create_app, create_app_from_environment, load_catalog_file
+from day_backend.adapters.postgres.catalog import DbCatalog
+from day_backend.server import create_app, create_app_from_environment
 from tests.test_production import BASE_ENV
 
 DSN = BASE_ENV["DAY_DATABASE_URL"]
 
-GOOD_CATALOG = {
-    "meetups": [
-        {"movie_id": "m-1", "theatre_id": "t-1", "title": "Reviewed Film", "venue": "Reviewed Hall"},
-    ]
-}
+class _Cursor:
+    def __init__(self, rows: list[tuple[str, str, str, str]]) -> None:
+        self._rows = rows
+
+    def fetchall(self) -> list[tuple[str, str, str, str]]:
+        return self._rows
 
 
-def _write(tmp_path: Path, data: object) -> str:
-    path = tmp_path / "catalog.json"
-    path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
-    return str(path)
+class _Conn:
+    def __init__(self, owner: "_Source") -> None:
+        self._owner = owner
+
+    def execute(self, sql: str, *_a: object) -> _Cursor:
+        self._owner.sql.append(sql)
+        return _Cursor(self._owner.rows)
+
+    def close(self) -> None:
+        self._owner.closed += 1
 
 
-def _env(tmp_path: Path, **changes: str | None) -> dict[str, str]:
-    env = {**BASE_ENV, "DAY_CATALOG_FILE": _write(tmp_path, GOOD_CATALOG)}
+class _Source:
+    """Fake database: counts connections, can fail, records SQL."""
+
+    def __init__(self, rows: list[tuple[str, str, str, str]] | None = None) -> None:
+        self.rows = rows if rows is not None else [("m-1", "t-1", "Reviewed Film", "Reviewed Hall")]
+        self.connects = 0
+        self.closed = 0
+        self.fail = False
+        self.sql: list[str] = []
+
+    def connect(self) -> _Conn:
+        self.connects += 1
+        if self.fail:
+            raise psycopg.OperationalError("down")
+        return _Conn(self)
+
+
+class _Clock:
+    now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _env(**changes: str | None) -> dict[str, str]:
+    env = dict(BASE_ENV)
     for key, value in changes.items():
         if value is None:
             env.pop(key, None)
@@ -40,73 +70,73 @@ def _env(tmp_path: Path, **changes: str | None) -> dict[str, str]:
     return env
 
 
-# --- catalog file ------------------------------------------------------------------------
+# --- database catalog --------------------------------------------------------------------
 
 
-def test_catalog_file_resolves_listed_meetups(tmp_path: Path) -> None:
-    catalog = load_catalog_file(_write(tmp_path, GOOD_CATALOG))
-    shown = catalog.resolve_meetup("m-1", "t-1")
+def test_catalog_resolves_listed_meetups_from_the_table() -> None:
+    source = _Source()
+    shown = DbCatalog(source.connect).resolve_meetup("m-1", "t-1")
     assert (shown.title, shown.venue) == ("Reviewed Film", "Reviewed Hall")
+    assert source.closed == source.connects == 1
 
 
-def test_unknown_meetup_is_marked_unavailable_not_invented(tmp_path: Path) -> None:
-    shown = load_catalog_file(_write(tmp_path, GOOD_CATALOG)).resolve_meetup("x", "y")
+def test_unknown_meetup_is_marked_unavailable_not_invented() -> None:
+    shown = DbCatalog(_Source().connect).resolve_meetup("x", "y")
     assert (shown.title, shown.venue) == ("Unavailable", "Unavailable")
 
 
-@pytest.mark.parametrize(
-    "data",
-    [
-        "not json",
-        "[]",
-        {},
-        {"meetups": "x"},
-        {"meetups": [{"movie_id": "m", "theatre_id": "t", "title": "T"}]},
-        {"meetups": [{"movie_id": "", "theatre_id": "t", "title": "T", "venue": "V"}]},
-        {"meetups": [{"movie_id": "m", "theatre_id": "t", "title": "T", "venue": "V", "extra": 1}]},
-        {"meetups": [{"movie_id": "m", "theatre_id": "t", "title": "x" * 201, "venue": "V"}]},
-        {"meetups": [
-            {"movie_id": "m", "theatre_id": "t", "title": "A", "venue": "V"},
-            {"movie_id": "m", "theatre_id": "t", "title": "B", "venue": "V"},
-        ]},
-    ],
-)
-def test_bad_catalog_file_is_rejected(tmp_path: Path, data: object) -> None:
-    with pytest.raises(ConfigurationError):
-        load_catalog_file(_write(tmp_path, data))
+def test_catalog_reads_are_cached_then_refreshed() -> None:
+    source, clock = _Source(), _Clock()
+    catalog = DbCatalog(source.connect, ttl_seconds=30, clock=clock)
+    catalog.resolve_meetup("m-1", "t-1")
+    clock.now = 29
+    catalog.resolve_meetup("m-1", "t-1")
+    assert source.connects == 1
+    clock.now = 31
+    catalog.resolve_meetup("m-1", "t-1")
+    assert source.connects == 2
 
 
-def test_missing_catalog_file_is_rejected(tmp_path: Path) -> None:
-    with pytest.raises(ConfigurationError):
-        load_catalog_file(str(tmp_path / "nope.json"))
+def test_catalog_keeps_last_good_data_when_refresh_fails() -> None:
+    source, clock = _Source(), _Clock()
+    catalog = DbCatalog(source.connect, ttl_seconds=30, clock=clock)
+    catalog.resolve_meetup("m-1", "t-1")
+    source.fail, clock.now = True, 100
+    assert catalog.resolve_meetup("m-1", "t-1").title == "Reviewed Film"
+
+
+def test_catalog_without_data_and_without_database_says_unavailable() -> None:
+    source = _Source()
+    source.fail = True
+    assert DbCatalog(source.connect).resolve_meetup("m-1", "t-1").title == "Unavailable"
+
+
+def test_catalog_read_is_bounded() -> None:
+    source = _Source()
+    DbCatalog(source.connect).resolve_meetup("m-1", "t-1")
+    assert "LIMIT" in source.sql[0].upper()
 
 
 # --- environment -> app ------------------------------------------------------------------
 
 
-def test_catalog_setting_is_required(tmp_path: Path) -> None:
-    with pytest.raises(ConfigurationError) as exc:
-        create_app_from_environment(_env(tmp_path, DAY_CATALOG_FILE=None))
-    assert "DAY_CATALOG_FILE" in str(exc.value)
-
-
-def test_bad_settings_stop_startup(tmp_path: Path) -> None:
+def test_bad_settings_stop_startup() -> None:
     with pytest.raises(ConfigurationError):
-        create_app_from_environment(_env(tmp_path, DAY_ENV="development"))
+        create_app_from_environment(_env(DAY_ENV="development"))
 
 
 def test_creating_the_app_does_not_touch_the_database(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def boom(*_a: object, **_k: object) -> None:
         raise AssertionError("database opened during startup")
 
     monkeypatch.setattr(psycopg, "connect", boom)
-    create_app_from_environment(_env(tmp_path))
+    create_app_from_environment(_env())
 
 
 def test_database_connection_uses_the_validated_url(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[str] = []
 
@@ -115,7 +145,7 @@ def test_database_connection_uses_the_validated_url(
         raise psycopg.OperationalError("no database in this test")
 
     monkeypatch.setattr(psycopg, "connect", fake_connect)
-    app = create_app_from_environment(_env(tmp_path))
+    app = create_app_from_environment(_env())
     with TestClient(app, raise_server_exceptions=False) as client:
         client.post(
             "/auth/v1/onboarding/start",
@@ -125,9 +155,9 @@ def test_database_connection_uses_the_validated_url(
 
 
 def test_create_app_reads_the_process_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for key, value in _env(tmp_path).items():
+    for key, value in _env().items():
         monkeypatch.setenv(key, value)
     with TestClient(create_app()) as client:
         assert client.get("/healthz").status_code == 200
