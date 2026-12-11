@@ -2,13 +2,14 @@ name: PostgreSQL integration verification
 
 'on':
   workflow_dispatch:
+  pull_request:
 
 permissions:
   contents: read
 
 jobs:
   integration:
-    if: ${{ vars.DAY_CI_ENABLED == 'true' && github.ref == 'refs/heads/main' }}
+    if: ${{ vars.DAY_CI_ENABLED == 'true' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -18,31 +19,31 @@ jobs:
         env:
           DAY_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
-          skip() {
-            printf 'PostgreSQL skipped: %s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          fail_preflight() {
+            printf 'PostgreSQL unavailable: %s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           }
 
           if [[ "$DAY_RUNNER_ENVIRONMENT" != github-hosted ]]; then
-            skip 'a disposable GitHub-hosted runner is required'
+            fail_preflight 'a disposable GitHub-hosted runner is required'
           fi
 
           unset DOCKER_CONTEXT DOCKER_HOST
           if ! server=$(timeout 15s docker --host unix:///var/run/docker.sock info \
             --format '{{.OSType}} {{.Architecture}} {{.ServerVersion}}' 2>/dev/null); then
-            skip 'the local Docker Unix socket is unavailable'
+            fail_preflight 'the local Docker Unix socket is unavailable'
           fi
 
           read -r os architecture version <<< "$server"
           major=${version%%.*}
           if [[ "$os" != linux || ! "$architecture" =~ ^(x86_64|amd64)$ || ! "$major" =~ ^[0-9]+$ ]] || (( major < 28 )); then
-            skip 'Linux amd64 with Docker Engine 28 or newer is required'
+            fail_preflight 'Linux amd64 with Docker Engine 28 or newer is required'
           fi
 
           existing=$(timeout 15s docker --host unix:///var/run/docker.sock container ls \
             --all --quiet --filter label=day.test.postgres)
           if [[ -n "$existing" ]]; then
-            skip 'the local Docker daemon already contains Day test containers'
+            fail_preflight 'the local Docker daemon already contains Day test containers'
           fi
 
           printf 'ready=true\n' >> "$GITHUB_OUTPUT"
