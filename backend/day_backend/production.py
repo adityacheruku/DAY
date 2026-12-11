@@ -39,7 +39,8 @@ from day_backend.transport.fixtures import FixtureCatalog
 
 _GOOGLE_CLIENT_ID = re.compile(r"^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$")
 _MIN_SECRET_CHARS = 32
-# Used only while phone verification is off; the OTP provider is fail-closed so these never run.
+# Placeholder limits used while phone verification is off. The OTP provider is fail-closed, but the
+# OTP request path still prepares a challenge and counts budgets before it refuses (see issue #61).
 _INERT_OTP_POLICY = {
     "otp_length": 6,
     "otp_ttl_seconds": 300,
