@@ -496,6 +496,7 @@ def test_jwks_google_verifier_signature_rotation_expiry_issuer_audience_nonce() 
 
     # Key rotation: introduce key-2 in JWKS and sign with priv2 -> automatic JWKS refresh verifies seamlessly!
     active_jwks[0] = {"keys": [jwk1, jwk2]}
+    current_time[0] += 61  # refetches are rate limited to one per 60s (issue #24)
     ident2 = verifier.verify(_sign(priv2, "key-2", nonce="nonce-xyz"), expected_nonce="nonce-xyz")
     assert ident2.sub == "google-sub-123"
 
