@@ -298,12 +298,13 @@ def create_auth_router(
     @router.post(
         "/auth/nonce",
         response_model=AuthNonceResponse,
-        responses={400: {"model": ErrorEnvelope}, 401: {"model": ErrorEnvelope}, 403: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+        responses={400: {"model": ErrorEnvelope}, 401: {"model": ErrorEnvelope}, 403: {"model": ErrorEnvelope}, 429: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
     )
     def issue_auth_nonce(
         payload: AuthNonceRequest,
         actor: Annotated[AuthenticatedActor | None, Depends(_optional_authenticate)],
         svc: Annotated[AuthService, Depends(_require_auth_service)],
+        client_ip: Annotated[str | None, Depends(_client_ip)],
     ) -> AuthNonceResponse:
         if payload.purpose in ("link_google", "new_device_backup") and actor is None:
             raise HTTPException(
@@ -314,7 +315,7 @@ def create_auth_router(
                 ).model_dump(),
             )
         account_id = actor.actor_id if (actor is not None and payload.purpose != "recovery_start") else None
-        res = svc.issue_auth_nonce(purpose=payload.purpose, account_id=account_id)
+        res = svc.issue_auth_nonce(purpose=payload.purpose, account_id=account_id, client_ip=client_ip)
         if res.outcome is not AuthOutcome.APPLIED:
             raise _auth_error(res.reason)
         assert res.nonce

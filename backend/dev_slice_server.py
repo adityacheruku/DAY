@@ -49,7 +49,12 @@ from day_backend.application.auth_ports import (
     ReviewerSessionRecord,
     SessionRecord,
 )
-from day_backend.application.auth_services import AuthOutcome, AuthPolicyConfig, AuthService
+from day_backend.application.auth_services import (
+    AuthOutcome,
+    AuthPolicyConfig,
+    AuthService,
+    nonce_policy_overrides_from_env,
+)
 from day_backend.application.models import StoredPlan, StoredRequest
 from day_backend.application.review_services import DobReviewService
 from day_backend.application.services import MeetupParticipationService
@@ -523,6 +528,18 @@ class _DevMemoryAuthTx:
         self._st.nonces[nonce] = replace(rec, used_at=used_at)
         return True
 
+    def purge_expired_auth_nonces(self, *, cutoff: datetime, limit: int) -> int:
+        doomed = sorted((r for r in self._st.nonces.values() if r.expires_at < cutoff), key=lambda r: r.expires_at)[:limit]
+        for r in doomed:
+            del self._st.nonces[r.nonce]
+        return len(doomed)
+
+    def purge_old_nonce_counters(self, *, cutoff: datetime, limit: int) -> int:
+        doomed = [k for k in self._st.abuse_limits if k[0] in ("nonce_ip", "nonce_acct") and k[2] < cutoff][:limit]
+        for k in doomed:
+            del self._st.abuse_limits[k]
+        return len(doomed)
+
     def acquire_otp_binding_lock(self, *, phone_hash: str, purpose: str, account_id: str | None) -> None:
         return None
 
@@ -899,6 +916,8 @@ DEV_AUTH_POLICY = AuthPolicyConfig(
 
 
 def _build_dev_app(*, dsn: str | None, in_memory: bool, session_file: Path | None):
+    # DAY_NONCE_* env vars tune nonce budgets without a code change (see backend/README.md).
+    auth_policy = replace(DEV_AUTH_POLICY, **nonce_policy_overrides_from_env(os.environ))
     actors = build_dev_actors()
     dev_router = APIRouter(prefix="/dev-only", tags=["dev-only-fixture"])
     otp_provider = FakeOtpProvider()
@@ -915,14 +934,14 @@ def _build_dev_app(*, dsn: str | None, in_memory: bool, session_file: Path | Non
         auth_service = AuthService(
             auth_uow,
             secret_pepper=dev_pepper,
-            policy=DEV_AUTH_POLICY,
+            policy=auth_policy,
             otp_provider=otp_provider,
             google_verifier=google_verifier,
         )
         review_service = DobReviewService(
             auth_uow,
             secret_pepper=dev_pepper,
-            policy=DEV_AUTH_POLICY,
+            policy=auth_policy,
         )
 
         @dev_router.post("/fixtures/reset")
@@ -975,14 +994,14 @@ def _build_dev_app(*, dsn: str | None, in_memory: bool, session_file: Path | Non
         auth_service = AuthService(
             pg_auth_uow,
             secret_pepper=dev_pepper,
-            policy=DEV_AUTH_POLICY,
+            policy=auth_policy,
             otp_provider=otp_provider,
             google_verifier=google_verifier,
         )
         review_service = DobReviewService(
             pg_auth_uow,
             secret_pepper=dev_pepper,
-            policy=DEV_AUTH_POLICY,
+            policy=auth_policy,
         )
 
     @dev_router.get("/auth/latest-otp")

@@ -685,3 +685,130 @@ def test_postgres_same_challenge_resends_lockwait_expiry_and_under18_review_race
         ).fetchone()[0]
     assert open_count == 0
     assert audit_count == 1
+
+
+def test_postgres_nonce_budget_concurrency_rejection_persistence_and_bounded_cleanup(
+    pg_connection, postgres_server
+) -> None:
+    """Issue #25: real concurrent budgets, counter survives 429, bounded purge, OTP counters untouched."""
+    from dataclasses import replace
+
+    apply_migrations(pg_connection)
+    pepper = b"pg-nonce-limit-pepper-32-bytes!!"
+    ip_limit, acct_limit, batch = 5, 4, 10
+    policy = replace(
+        PG_TEST_POLICY,
+        nonce_max_per_ip_window=ip_limit,
+        nonce_max_per_account_window=acct_limit,
+        nonce_rate_window_seconds=3600,
+        nonce_purge_batch=batch,
+        nonce_purge_grace_seconds=0,
+    )
+    svc = AuthService(
+        PgAuthUnitOfWork(postgres_server.connect),
+        secret_pepper=pepper,
+        policy=policy,
+        sms_provider=_PgTestSms(),
+        google_verifier=_PgTestGoogle(),
+    )
+
+    def _run_parallel(n: int, fn) -> list:
+        barrier = threading.Barrier(n)
+
+        def _go(i: int):
+            barrier.wait(timeout=10)
+            return fn(i)
+
+        with ThreadPoolExecutor(max_workers=n) as pool:
+            return [f.result(timeout=30) for f in [pool.submit(_go, i) for i in range(n)]]
+
+    # 1. Unauthenticated recovery_start, one IP, 20 simultaneous calls: exactly `ip_limit` succeed,
+    #    and every rejected call still bumped the counter (the 429 did not roll it back).
+    res = _run_parallel(20, lambda _i: svc.issue_auth_nonce(purpose="recovery_start", client_ip="198.51.100.7"))
+    applied = [r for r in res if r.outcome is AuthOutcome.APPLIED]
+    rejected = [r for r in res if r.outcome is AuthOutcome.REJECTED]
+    assert len(applied) == ip_limit
+    assert len(rejected) == 20 - ip_limit and all(r.reason is AuthReason.RATE_LIMITED for r in rejected)
+    with postgres_server.connect() as chk:
+        stored = chk.execute("SELECT COUNT(*) FROM auth_nonces WHERE purpose = 'recovery_start'").fetchone()[0]
+        counters = chk.execute(
+            "SELECT dispatch_count FROM otp_abuse_limits WHERE scope_kind = 'nonce_ip'"
+        ).fetchall()
+    assert stored == ip_limit
+    assert counters == [(20,)]
+
+    # 2. Unknown IP shares one bucket under concurrency.
+    res = _run_parallel(8, lambda _i: svc.issue_auth_nonce(purpose="recovery_start", client_ip=None))
+    assert sum(r.outcome is AuthOutcome.APPLIED for r in res) == ip_limit
+
+    # 3. Authenticated purposes: per-account budget shared across both purposes.
+    acc = svc.start_onboarding(
+        display_name="NonceAcct",
+        declared_dob=pg_connection.execute("SELECT CURRENT_DATE - INTERVAL '25 years'").fetchone()[0].date(),
+        adult_declaration_accepted=True,
+    )
+    assert acc.account_id is not None
+    purposes = ["link_google", "new_device_backup"]
+    res = _run_parallel(
+        10,
+        lambda i: svc.issue_auth_nonce(purpose=purposes[i % 2], account_id=acc.account_id, client_ip="203.0.113.9"),
+    )
+    assert sum(r.outcome is AuthOutcome.APPLIED for r in res) == acct_limit
+    assert all(r.reason is AuthReason.RATE_LIMITED for r in res if r.outcome is AuthOutcome.REJECTED)
+
+    # 4. Bounded cleanup: 25 expired rows (mixed used/unused) drain at most `batch` per successful call.
+    with postgres_server.connect() as seed:
+        with seed.transaction():
+            seed.execute(
+                "INSERT INTO auth_nonces (nonce, purpose, expires_at, used_at) "
+                "SELECT 'expired-' || lpad(g::text, 12, '0'), 'recovery_start', "
+                "clock_timestamp() - interval '1 day', CASE WHEN g % 2 = 0 THEN clock_timestamp() END "
+                "FROM generate_series(1, 25) g"
+            )
+
+    def _expired() -> int:
+        with postgres_server.connect() as c:
+            return c.execute("SELECT COUNT(*) FROM auth_nonces WHERE nonce LIKE 'expired-%'").fetchone()[0]
+
+    remaining = []
+    for n in range(3):
+        assert svc.issue_auth_nonce(purpose="recovery_start", client_ip=f"192.0.2.{n + 1}").outcome is AuthOutcome.APPLIED
+        remaining.append(_expired())
+    assert remaining == [15, 5, 0]
+
+    # 5. Concurrent purge + issue on distinct IPs: no errors, no lost live rows, backlog drains.
+    with postgres_server.connect() as seed:
+        with seed.transaction():
+            seed.execute(
+                "INSERT INTO auth_nonces (nonce, purpose, expires_at) "
+                "SELECT 'expired-b-' || lpad(g::text, 10, '0'), 'recovery_start', clock_timestamp() - interval '1 day' "
+                "FROM generate_series(1, 30) g"
+            )
+    res = _run_parallel(10, lambda i: svc.issue_auth_nonce(purpose="recovery_start", client_ip=f"192.0.2.{50 + i}"))
+    assert all(r.outcome is AuthOutcome.APPLIED for r in res)
+    live_nonces = {r.nonce for r in res}
+    with postgres_server.connect() as chk:
+        present = {row[0] for row in chk.execute("SELECT nonce FROM auth_nonces").fetchall()}
+    assert live_nonces <= present
+    for n in range(5):  # a few more calls finish whatever SKIP LOCKED left behind
+        svc.issue_auth_nonce(purpose="recovery_start", client_ip=f"192.0.2.{100 + n}")
+    assert _expired() == 0
+
+    # 6. Old nonce counters are purged; OTP counters and current/previous windows are not.
+    with postgres_server.connect() as seed:
+        with seed.transaction():
+            seed.execute(
+                "INSERT INTO otp_abuse_limits (scope_kind, scope_key_hash, window_start, dispatch_count) VALUES "
+                "('nonce_ip', repeat('a', 64), now() - interval '10 days', 1), "
+                "('nonce_acct', repeat('b', 64), now() - interval '10 days', 1), "
+                "('ip', repeat('c', 64), now() - interval '10 days', 1)"
+            )
+    svc.issue_auth_nonce(purpose="recovery_start", client_ip="192.0.2.200")
+    with postgres_server.connect() as chk:
+        kinds = {
+            row[0]
+            for row in chk.execute(
+                "SELECT scope_kind FROM otp_abuse_limits WHERE window_start < now() - interval '5 days'"
+            ).fetchall()
+        }
+    assert kinds == {"ip"}

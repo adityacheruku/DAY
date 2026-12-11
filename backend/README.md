@@ -73,6 +73,20 @@ Each pytest session creates a uniquely named and labeled container with `--pull=
 
 If startup fails, check socket access, the server version, the architecture and the matching pre-pull. If a test process is forcibly terminated or cleanup fails, list test containers with `docker --host unix:///var/run/docker.sock ps -a --filter label=day.test.postgres`. Set `test_container_name` to the exact name from the interrupted run and verify that the matching container's `day.test.postgres` label equals that name. Remove that container alone with `docker --host unix:///var/run/docker.sock rm -f -v "$test_container_name"`.
 
+### Nonce limits and cleanup (issue #25)
+
+`POST /auth/v1/auth/nonce` is budgeted so repeated calls from one IP (or one account) cannot fill `auth_nonces`. This does not bound total table size against an attacker using many IPs or a large IPv6 range; only the per-bucket budget and bounded cleanup limit growth. `recovery_start` (no login) is counted per hashed client IP; requests with a blank or missing IP share one `unknown` bucket, while a non-IP transport name (`peer:<name>`, set by the server's connection, not the client) gets its own bucket. `link_google` / `new_device_backup` are counted per hashed account id. Over budget returns `429 rate_limited`, and the rejected call still counts. Spoofed `X-Forwarded-For` is ignored unless the peer is in the trusted-proxy list, so set that list before putting a proxy in front. Each successful call also deletes a bounded batch of expired nonces and old nonce counters; with no scheduler, old rows stay until new requests arrive.
+
+| Env var (dev server; restart to apply) | Default | Range |
+|---|---|---|
+| `DAY_NONCE_MAX_PER_IP_WINDOW` | 10 | 1-1000 |
+| `DAY_NONCE_MAX_PER_ACCOUNT_WINDOW` | 20 | 1-1000 |
+| `DAY_NONCE_RATE_WINDOW_SECONDS` | 3600 | 60-86400 |
+| `DAY_NONCE_PURGE_BATCH` | 200 | 1-1000 |
+| `DAY_NONCE_PURGE_GRACE_SECONDS` | 3600 | 0-86400 |
+
+Impact: users sharing one mobile-network IP share the IP budget, so a busy shared IP can be blocked for up to one window. Watch 429s on this route and raise `DAY_NONCE_MAX_PER_IP_WINDOW` if real users are hit. Real production startup must call `nonce_policy_overrides_from_env` the same way (none exists yet). IPv6 clients are budgeted by their /64 and IPv4-mapped IPv6 by the IPv4 address. The `DAY_NONCE_*` loader is wired only into `dev_slice_server.py`; a production entry point must apply it itself. If the trusted-proxy list is wrong or empty behind a proxy, all users share one bucket, so 10 recovery nonces per hour would block everyone: verify the proxy config before launch. A client can use up to twice the limit across a window boundary. There is no global cap on purpose: one attacker could fill it and block recovery for everyone.
+
 ## Opt-in foundation checks
 
 From `backend/`, use the pinned Python and uv to check the frozen API design and scaffold boundaries.
