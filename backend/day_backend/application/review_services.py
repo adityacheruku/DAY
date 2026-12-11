@@ -221,7 +221,7 @@ class DobReviewService:
                 details: list[ReviewerDobCorrectionDetail] = []
                 for req in rows:
                     acc = tx.find_account_by_id(req.account_id)
-                    if acc is None:
+                    if acc is None or acc.declared_dob is None:
                         continue
                     details.append(self._to_detail(req, acc.declared_dob, acc.created_at, acc.age_restricted))
                 return ReviewerQueueResult(outcome=AuthOutcome.APPLIED, items=tuple(details))
@@ -266,6 +266,10 @@ class DobReviewService:
                     action="detail_viewed",
                     occurred_at=now,
                 )
+                if acc.declared_dob is None:
+                    return ReviewerDetailResult(
+                        outcome=AuthOutcome.REJECTED, reason=AuthReason.PROFILE_INCOMPLETE
+                    )
                 return ReviewerDetailResult(
                     outcome=AuthOutcome.APPLIED,
                     detail=self._to_detail(req, acc.declared_dob, acc.created_at, acc.age_restricted),
@@ -335,6 +339,10 @@ class DobReviewService:
 
                 if req.requested_dob is None:
                     return ReviewerDetailResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.INVALID_INPUT)
+                if account.declared_dob is None:
+                    return ReviewerDetailResult(
+                        outcome=AuthOutcome.REJECTED, reason=AuthReason.PROFILE_INCOMPLETE
+                    )
                 now = tx.read_clock()
                 current_eval = evaluate_age_declaration(account.declared_dob, now)
                 was_under_18 = account.age_restricted or (current_eval.kind is not AgeKind.ACCEPTED)

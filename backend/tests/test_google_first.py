@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import uuid
 from datetime import date, timedelta
 
 from fastapi.testclient import TestClient
@@ -370,3 +371,28 @@ def test_http_replayed_nonce_is_401() -> None:
     body = {"id_token": f"ok:s:{nonce}", "nonce": nonce}
     assert client.post("/auth/v1/signin/google", json=body).status_code == 200
     assert client.post("/auth/v1/signin/google", json=body).status_code == 401
+
+
+def test_reviewer_reads_and_decisions_skip_a_profile_less_account_without_crashing() -> None:
+    """A correction request cannot exist for a profile-less account, but reviewers must stay safe."""
+    from day_backend.application.auth_ports import DobCorrectionRequestRecord
+    from day_backend.application.review_services import DobReviewService
+
+    REQ_ID = str(uuid.uuid4())
+    st = _MemStore()
+    svc = _svc(st)
+    signin = _google_signin(svc)
+    st.dob_corrections.append(
+        DobCorrectionRequestRecord(REQ_ID, signin.account_id, date(1990, 1, 1), "typo", "pending", st.now)
+    )
+    review = DobReviewService(_AuthUoW(st), secret_pepper=TEST_PEPPER, policy=PILOT)
+    reviewer = review.provision_reviewer_session(reviewer_label="Lead").reviewer_id
+
+    queue = review.list_queue(reviewer_id=reviewer)
+    assert queue.outcome is AuthOutcome.APPLIED and queue.items == ()
+    detail = review.get_detail(reviewer_id=reviewer, request_id=REQ_ID)
+    assert (detail.outcome, detail.reason) == (AuthOutcome.REJECTED, AuthReason.PROFILE_INCOMPLETE)
+    for decision in ("approve", "reject"):
+        res = review.decide_request(reviewer_id=reviewer, request_id=REQ_ID, decision=decision)
+        assert (res.outcome, res.reason) == (AuthOutcome.REJECTED, AuthReason.PROFILE_INCOMPLETE)
+    assert st.dob_corrections[0].status == "pending"
