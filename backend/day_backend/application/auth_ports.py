@@ -37,9 +37,10 @@ class AccountRecord:
     account_id: str
     phone_hash: str | None
     phone_verified_at: datetime | None
-    display_name: str
-    declared_dob: date  # Private; never expose directly in public responses or logs
-    declaration_accepted_at: datetime
+    # Profile fields are null together for a Google-first account until profile completion (D-046).
+    display_name: str | None
+    declared_dob: date | None  # Private; never expose directly in public responses or logs
+    declaration_accepted_at: datetime | None
     onboarding_complete: bool
     created_at: datetime
     updated_at: datetime
@@ -174,6 +175,17 @@ class AuthTransaction(Protocol):
         declared_dob: date,
         declaration_accepted_at: datetime,
     ) -> AccountRecord: ...
+    def insert_account_without_profile(
+        self, *, account_id: str, created_at: datetime
+    ) -> AccountRecord: ...
+    def set_account_profile_if_missing(
+        self,
+        *,
+        account_id: str,
+        display_name: str,
+        declared_dob: date,
+        declaration_accepted_at: datetime,
+    ) -> AccountRecord | None: ...
     def set_account_verified_phone(
         self, *, account_id: str, phone_hash: str, verified_at: datetime
     ) -> AccountRecord: ...

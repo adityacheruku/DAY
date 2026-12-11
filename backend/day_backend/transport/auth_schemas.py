@@ -78,6 +78,38 @@ class LinkGoogleRequest(BaseModel):
     nonce: StrictStr = Field(min_length=1, max_length=256)
 
 
+class GoogleSigninRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id_token: StrictStr = Field(min_length=1, max_length=8192)
+    nonce: StrictStr = Field(min_length=1, max_length=256)
+    device_fingerprint: StrictStr | None = Field(default=None, max_length=256)
+
+
+class GoogleSigninResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str
+    session_token: str
+    session_id: str
+    new_account: bool
+    next_step: Literal["profile", "meetups"]
+
+
+class ProfileCompleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: StrictStr = Field(min_length=1, max_length=100)
+    declared_dob: date
+    adult_declaration_accepted: StrictBool
+
+
+class ProfileCompleteResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    calculated_age: int
+
+
 class BackupSetupResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -147,7 +179,7 @@ class AccountStatusResponse(BaseModel):
 
     account_id: str
     session_id: str | None
-    display_name: str
+    display_name: str | None
     declared_age: int | None
     mobile_verified: bool
     backup_established: bool

@@ -718,7 +718,9 @@ components:
           type: boolean
           title: Appeal Supported
         display_name:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Display Name
         declared_age:
           anyOf:

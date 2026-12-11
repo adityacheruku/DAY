@@ -92,6 +92,7 @@ def test_valid_settings_load() -> None:
     settings = load_settings(BASE_ENV)
     assert settings.phone_verification_enabled is False
     assert settings.whatsapp is None
+    assert settings.policy.phone_verification_required is False
 
 
 @pytest.mark.parametrize("value", ["development", "dev", "test", "Production", ""])
@@ -225,6 +226,7 @@ def test_phone_on_with_all_settings_loads() -> None:
     settings = load_settings(PHONE_ON_ENV)
     assert settings.phone_verification_enabled is True
     assert settings.whatsapp is not None
+    assert settings.policy.phone_verification_required is True
 
 
 def test_whatsapp_api_base_url_is_not_configurable() -> None:

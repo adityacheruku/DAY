@@ -173,6 +173,149 @@ paths:
                 $ref: '#/components/schemas/ErrorEnvelope'
       security:
       - BearerAuth: []
+  /auth/v1/signin/google/nonce:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Issue Google Signin Nonce
+      operationId: issue_google_signin_nonce_auth_v1_signin_google_nonce_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthNonceResponse'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          description: Too Many Requests
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /auth/v1/signin/google:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Signin With Google
+      operationId: signin_with_google_auth_v1_signin_google_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleSigninRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoogleSigninResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+  /auth/v1/profile/complete:
+    post:
+      tags:
+      - auth-onboarding
+      summary: Complete Profile
+      operationId: complete_profile_auth_v1_profile_complete_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileCompleteRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileCompleteResponse'
+        '400':
+          description: Bad Request
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
   /auth/v1/auth/nonce:
     post:
       tags:
@@ -984,7 +1127,9 @@ components:
           - type: 'null'
           title: Session Id
         display_name:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Display Name
         declared_age:
           anyOf:
@@ -1182,6 +1327,59 @@ components:
       - code
       - message
       title: ErrorEnvelope
+    GoogleSigninRequest:
+      properties:
+        id_token:
+          type: string
+          maxLength: 8192
+          minLength: 1
+          title: Id Token
+        nonce:
+          type: string
+          maxLength: 256
+          minLength: 1
+          title: Nonce
+        device_fingerprint:
+          anyOf:
+          - type: string
+            maxLength: 256
+          - type: 'null'
+          title: Device Fingerprint
+      additionalProperties: false
+      type: object
+      required:
+      - id_token
+      - nonce
+      title: GoogleSigninRequest
+    GoogleSigninResponse:
+      properties:
+        account_id:
+          type: string
+          title: Account Id
+        session_token:
+          type: string
+          title: Session Token
+        session_id:
+          type: string
+          title: Session Id
+        new_account:
+          type: boolean
+          title: New Account
+        next_step:
+          type: string
+          enum:
+          - profile
+          - meetups
+          title: Next Step
+      additionalProperties: false
+      type: object
+      required:
+      - account_id
+      - session_token
+      - session_id
+      - new_account
+      - next_step
+      title: GoogleSigninResponse
     LinkGoogleRequest:
       properties:
         id_token:
@@ -1401,6 +1599,37 @@ components:
       - session_token
       - session_id
       title: PhoneReplaceResponse
+    ProfileCompleteRequest:
+      properties:
+        display_name:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Display Name
+        declared_dob:
+          type: string
+          format: date
+          title: Declared Dob
+        adult_declaration_accepted:
+          type: boolean
+          title: Adult Declaration Accepted
+      additionalProperties: false
+      type: object
+      required:
+      - display_name
+      - declared_dob
+      - adult_declaration_accepted
+      title: ProfileCompleteRequest
+    ProfileCompleteResponse:
+      properties:
+        calculated_age:
+          type: integer
+          title: Calculated Age
+      additionalProperties: false
+      type: object
+      required:
+      - calculated_age
+      title: ProfileCompleteResponse
     RecoveryCodesGenerateResponse:
       properties:
         set_id:

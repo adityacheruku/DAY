@@ -19,6 +19,7 @@ class VerificationState(Enum):
     PHONE_UNVERIFIED = "phone_unverified"
     AGE_DECLARATION_REQUIRED = "age_declaration_required"
     AGE_RESTRICTED = "age_restricted"
+    PROFILE_INCOMPLETE = "profile_incomplete"
     UNCERTAIN_PENDING_APPEAL = "uncertain_pending_appeal"
     BACKUP_REQUIRED = "backup_required"
     NEW_DEVICE_BACKUP_REQUIRED = "new_device_backup_required"
@@ -28,7 +29,7 @@ class VerificationState(Enum):
 @dataclass(frozen=True)
 class AuthenticatedActor:
     actor_id: str
-    display_name: str
+    display_name: str | None
     declared_age: int | None
     mobile_verified: bool
     adult_declaration_accepted: bool
@@ -38,6 +39,8 @@ class AuthenticatedActor:
     backup_established: bool = True
     backup_verified: bool = True
     account_backed: bool = False
+    # False only while phone verification is switched off for the invited pilot (D-046).
+    phone_verification_required: bool = True
 
 
 class AccessBoundaryError(RuntimeError):
@@ -111,6 +114,7 @@ class SessionAccessBoundary:
             VerificationStatus.PHONE_UNVERIFIED: VerificationState.PHONE_UNVERIFIED,
             VerificationStatus.AGE_DECLARATION_REQUIRED: VerificationState.AGE_DECLARATION_REQUIRED,
             VerificationStatus.AGE_RESTRICTED: VerificationState.AGE_RESTRICTED,
+            VerificationStatus.PROFILE_INCOMPLETE: VerificationState.PROFILE_INCOMPLETE,
             VerificationStatus.BACKUP_REQUIRED: VerificationState.BACKUP_REQUIRED,
             VerificationStatus.NEW_DEVICE_BACKUP_REQUIRED: VerificationState.NEW_DEVICE_BACKUP_REQUIRED,
             VerificationStatus.RECOVERY_RESTRICTED: VerificationState.RECOVERY_RESTRICTED,
@@ -127,6 +131,7 @@ class SessionAccessBoundary:
             backup_established=view.backup_established,
             backup_verified=view.backup_verified,
             account_backed=True,
+            phone_verification_required=view.phone_verification_required,
         )
 
 
@@ -162,10 +167,19 @@ def require_eligible_actor(actor: AuthenticatedActor) -> AuthenticatedActor:
             retry_supported=False,
             appeal_supported=False,
         )
-    if not actor.mobile_verified or actor.verification_state is VerificationState.PHONE_UNVERIFIED:
+    if actor.phone_verification_required and (
+        not actor.mobile_verified or actor.verification_state is VerificationState.PHONE_UNVERIFIED
+    ):
         raise AccessEligibilityError(
             code="mobile_verification_required",
             message="Complete mobile verification before accessing meetups.",
+            retry_supported=True,
+            appeal_supported=False,
+        )
+    if actor.verification_state is VerificationState.PROFILE_INCOMPLETE:
+        raise AccessEligibilityError(
+            code="profile_incomplete",
+            message="Add your name, date of birth and 18+ confirmation to join or create meetups.",
             retry_supported=True,
             appeal_supported=False,
         )
@@ -214,3 +228,15 @@ def require_eligible_actor(actor: AuthenticatedActor) -> AuthenticatedActor:
             appeal_supported=False,
         )
     return actor
+
+
+def require_browse_actor(actor: AuthenticatedActor) -> AuthenticatedActor:
+    """Browsing needs a signed-in full session; a missing profile does not block it (D-046)."""
+    if (
+        actor.verification_state is VerificationState.PROFILE_INCOMPLETE
+        and actor.session_scope == "full"
+        and actor.backup_established
+        and actor.backup_verified
+    ):
+        return actor
+    return require_eligible_actor(actor)

@@ -159,7 +159,7 @@ def load_settings(environ: Mapping[str, str]) -> ProductionSettings:
     else:
         policy_args.update(_INERT_OTP_POLICY)
     try:
-        policy = AuthPolicyConfig(**policy_args)
+        policy = AuthPolicyConfig(**policy_args, phone_verification_required=phone_on)
         policy = replace(policy, **nonce_policy_overrides_from_env(environ))
     except ValueError as exc:
         raise ConfigurationError(f"Invalid authentication policy: {exc}") from None
