@@ -10,5 +10,5 @@ States: `open` (deferred, must be done before the stated trigger), `rejected` (r
 | F-002 | PR #62 R5.1 | A 2xx WhatsApp reply without `messages[0].id` is recorded as sent | open | Turning WhatsApp on | #64 |
 | F-003 | PR #62 R6 | With phone verification off, the OTP request path still writes a challenge and counts budgets before refusing | open | Turning WhatsApp on, or #61 | #64, #61 |
 | F-004 | PR #62 R8 | Nothing proves a catalog was reviewed; only the fixture catalog is blocked | open | Pilot data collection | #64 |
-| F-005 | PR #62 R3 | Entry point must build the database connection from the validated `DAY_DATABASE_URL`, with a test | open | Writing `main.py` (needs #63) | #64 |
+| F-005 | PR #62 R3 | Entry point must build the database connection from the validated `DAY_DATABASE_URL`, with a test | closed | n/a | Entry point PR (`day_backend/server.py`, test `test_database_connection_uses_the_validated_url`) |
 | F-006 | PR #62 | No real WhatsApp message sent; Meta pricing unchecked against "no paid services" | open | Turning WhatsApp on | #64 |
