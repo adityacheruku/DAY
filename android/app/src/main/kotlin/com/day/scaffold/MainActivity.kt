@@ -96,13 +96,18 @@ class MainActivity : ComponentActivity() {
             val authState by vm.authController.uiState.collectAsState()
             val meetupState by vm.meetupController.uiState.collectAsState()
 
-            LaunchedEffect(authState.stage, authState.accountStatus?.accountId) {
+            LaunchedEffect(
+                authState.stage,
+                authState.accountStatus?.accountId,
+                authState.accountStatus?.displayName,
+                authState.accountStatus?.declaredAge,
+            ) {
                 val account = authState.accountStatus
                 if (authState.stage == AuthStage.AUTHENTICATED_MEETUPS && account != null) {
                     vm.meetupController.setAuthenticatedAccount(
                         accountId = account.accountId,
                         profileName = account.displayName,
-                        profileAge = account.declaredAge ?: 18,
+                        profileAge = account.declaredAge,
                     )
                     vm.meetupController.loadMeetups()
                 } else if (authState.stage != AuthStage.AUTHENTICATED_MEETUPS &&
@@ -116,32 +121,41 @@ class MainActivity : ComponentActivity() {
 
             DaySliceTheme {
                 if (authState.stage == AuthStage.AUTHENTICATED_MEETUPS) {
-                    ConnectedMeetupApp(
-                        uiState = meetupState,
-                        onRefresh = vm.meetupController::loadMeetups,
-                        onTabSelected = vm.meetupController::selectTab,
-                        onOpenMeetup = vm.meetupController::openMeetup,
-                        onBack = {
-                            if (!vm.meetupController.navigateBack()) finish()
-                        },
-                        onExpressInterest = vm.meetupController::expressInterest,
-                        onOpenWithdrawConfirmation = vm.meetupController::openWithdrawConfirmation,
-                        onDismissWithdrawConfirmation = vm.meetupController::dismissWithdrawConfirmation,
-                        onConfirmWithdrawal = vm.meetupController::confirmWithdrawal,
-                        onCheckLatestStatus = vm.meetupController::checkLatestStatus,
-                        onExitApp = { finish() },
-                        onUnauthenticatedSession = {
-                            vm.meetupController.resetForSignedOutAccount()
-                            vm.authController.onSessionUnauthorized()
-                        },
-                        onAgeRestrictedSession = {
-                            vm.meetupController.resetForSignedOutAccount()
-                            vm.authController.refreshAccountStatus()
-                        },
-                        onOpenDobCorrection = vm.authController::openDobCorrection,
-                        onOpenSessionManagement = vm.authController::openSessionManagement,
-                        onSignOut = vm.authController::logout,
-                    )
+                    val account = authState.accountStatus
+                    if (account == null ||
+                        meetupState.profileAccountId != account.accountId ||
+                        meetupState.profileName != account.displayName ||
+                        meetupState.profileAge != account.declaredAge
+                    ) {
+                        androidx.compose.material3.Text("Loading")
+                    } else {
+                        ConnectedMeetupApp(
+                            uiState = meetupState,
+                            onRefresh = vm.meetupController::loadMeetups,
+                            onTabSelected = vm.meetupController::selectTab,
+                            onOpenMeetup = vm.meetupController::openMeetup,
+                            onBack = {
+                                if (!vm.meetupController.navigateBack()) finish()
+                            },
+                            onExpressInterest = vm.meetupController::expressInterest,
+                            onOpenWithdrawConfirmation = vm.meetupController::openWithdrawConfirmation,
+                            onDismissWithdrawConfirmation = vm.meetupController::dismissWithdrawConfirmation,
+                            onConfirmWithdrawal = vm.meetupController::confirmWithdrawal,
+                            onCheckLatestStatus = vm.meetupController::checkLatestStatus,
+                            onExitApp = { finish() },
+                            onUnauthenticatedSession = {
+                                vm.meetupController.resetForSignedOutAccount()
+                                vm.authController.onSessionUnauthorized()
+                            },
+                            onAgeRestrictedSession = {
+                                vm.meetupController.resetForSignedOutAccount()
+                                vm.authController.refreshAccountStatus()
+                            },
+                            onOpenDobCorrection = vm.authController::openDobCorrection,
+                            onOpenSessionManagement = vm.authController::openSessionManagement,
+                            onSignOut = vm.authController::logout,
+                        )
+                    }
                 } else {
                     AuthScreenHost(
                         state = authState,

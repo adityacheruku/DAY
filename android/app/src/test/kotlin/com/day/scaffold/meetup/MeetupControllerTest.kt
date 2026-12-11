@@ -17,6 +17,7 @@ import com.day.scaffold.meetup.domain.ParticipationStatus
 import com.day.scaffold.meetup.domain.unresolvedWithdrawalKey
 import com.day.scaffold.meetup.ui.MeetupController
 import com.day.scaffold.meetup.ui.MeetupUiState
+import com.day.scaffold.meetup.ui.profileDisplayName
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +42,37 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 
 class MeetupControllerTest {
+    @Test
+    fun `account with missing age does not display a fabricated age`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val repository = HttpMeetupRepository(sessionProvider = { null })
+            val controller = MeetupController(repository, scope)
+            assertEquals("", controller.uiState.value.profileName)
+            assertNull(controller.uiState.value.profileAge)
+            assertNull(controller.uiState.value.profileAccountId)
+            controller.setAuthenticatedAccount("account", "Asha", null)
+
+            assertEquals("account", controller.uiState.value.profileAccountId)
+            assertNull(controller.uiState.value.profileAge)
+            assertEquals("Asha", profileDisplayName("Asha", controller.uiState.value.profileAge))
+            assertEquals("Asha, 29", profileDisplayName("Asha", 29))
+            controller.setAuthenticatedAccount("account", "Asha Singh", 29)
+            assertEquals("Asha Singh", controller.uiState.value.profileName)
+            assertEquals(29, controller.uiState.value.profileAge)
+            controller.setAuthenticatedAccount("other", "Ravi", null)
+            assertEquals("other", controller.uiState.value.profileAccountId)
+            assertEquals("Ravi", controller.uiState.value.profileName)
+            assertNull(controller.uiState.value.profileAge)
+            assertTrue(controller.uiState.value.meetups.isEmpty())
+            controller.resetForSignedOutAccount()
+            assertEquals("", controller.uiState.value.profileName)
+            assertNull(controller.uiState.value.profileAccountId)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private lateinit var serverSocket: ServerSocket
     private var port: Int = 0
     private val executor = Executors.newCachedThreadPool()

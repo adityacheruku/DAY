@@ -1,10 +1,17 @@
 # Current phase status
 
+## India pilot readiness — 2026-12-11
+
+User authorized the rollout plan for an invited India pilot with no paid services. Repository baseline `c3327dc` includes merged PR #22 and B01 persistence and connected Android/backend work. Pilot deployment, provider activation and spending remain separately gated. `TASK_SPEC.md` and D-020–D-022 record later MVP identity decisions and supersede conflicting historical statements below. D-023 remains deferred. Declared adulthood is not proof of adulthood.
+
+Readiness is blocked by missing production composition, provider/Google configuration, production package and signing, host-facing meetup UI, operational policies and independent runtime/security evidence. Docker socket access was denied. The approved JDK and SDK packages were installed locally for an Android verification attempt. The default backend and foundation checks passed locally (611 and 20 tests). See the [pilot readiness record](../development/pilot-readiness.md) for the current verification evidence and blockers.
+
+
+## Historical preparation state
+
 **AP-023 bounded integration complete:** B02 and B03 research proposals, the debug-only PR #16 prototype and PR #17 learning standard are integrated. See the single [final checkpoint](../../TASK_SPEC.md#final-bounded-integration-checkpoint--27-november-2026-ap-023) for merge SHAs, verification, recovery and limits. B01 acceptance checkpoint `08a756100fca97fe5ac38ee0404460b3c04cdd0b` is preserved.
 
 D-020/D-021/D-022 remain **Blocked** and D-023 **Deferred**. Research integration grants no policy, provider, collection, restrictions, spending or implementation authority. Prototype acceptance is debug-only, with disclosed accessibility/simulation limits and unresolved palette; it is not release readiness. No further implementation, hosted CI or deployment is authorized.
-
-## Historical preparation state (superseded by AP-023 for integration status)
 
 ## Active work
 
