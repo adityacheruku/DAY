@@ -4,7 +4,7 @@
 
 Read this file and [TASK_SPEC.md](TASK_SPEC.md) first; then current phase/decision register and relevant specifications only as needed. Historical evidence is consulted for concrete verification questions, not loaded routinely. Check Git state, actual access, pending ownership and recovery state before edits.
 
-AP-018 adopts VME and authorizes the S2 cancellation pilot under the reviewed PR #9 proposal. S1 is accepted; PR #9 and documentation PR #10 are already merged. S3/S4 and the PR #10 batch remain unauthorized. Current user instructions supersede earlier workflow/report cadence within their scope. Preserve existing governance/history and decisions.
+The user authorized the 2026-12-11 India pilot rollout preparation plan with no paid services. PR #22 and B01 work are merged. Production deployment and provider activation remain separately gated. Current user instructions supersede earlier workflow/report cadence within their scope. Preserve existing governance/history and decisions.
 
 ## Mandatory execution
 
@@ -24,17 +24,17 @@ TASK_SPEC is the concise active execution contract: approved scope, assumptions,
 
 Update permanent phase/decision/approval/backlog records at milestone checkpoints, except critical decisions requiring immediate recording. Do not update repetitive documentation during routine implementation. Record actual tests, limitations and independent findings once. Distinguish files, commits, remote publication, runtime evidence and human acceptance.
 
-For this pilot, one reviewed PR contains separate workflow and implementation commits. The user authorized resolving conflicts and merging PR #11 on 2026-11-26 (AP-019); this grants no S3/S4 authority. Do not infer implementation or merge authority from tests/reviewer recommendations.
+The prior S2 pilot used one reviewed PR and AP-019 authorized merging PR #11. Subsequent B01 work is merged. Do not infer implementation or merge authority from tests/reviewer recommendations.
 
 ## Product and architecture safeguards
 
 - Day uses Kotlin/Compose Android and Python FastAPI/PostgreSQL, Clean Architecture. Pure domain modules remain independent of frameworks, transport and storage.
 - Preserve approved B01 capacity/ownership/terminality/UTC rules and future plan-before-request lock order. Pure sequential tests cannot establish concurrent safety, durable uniqueness or atomic persistence.
-- Minimum age 18+ is approved; assurance/public-age/identity contracts remain unresolved. Google/OTP/self-report do not prove adulthood. No DOB/documents or new verification collection inferred.
+- Minimum age 18+ is approved. Initial access uses verified mobile and self-declaration; private DOB for age calculation is approved under D-021. Google/OTP/self-report do not prove adulthood.
 - Public profile attributes are name and age only. Keep phone/Google/session/verification details private. No photos, biometrics, gender inference or added personal data without approval.
 - Google and OTP requirements remain as recorded; do not invent linking, recovery or eligibility policy. MVP excludes tickets/payments/advanced matching.
 - Frozen docs/api/openapi.yaml must remain byte-identical; historical identity/profile contracts are not implementation-ready.
-- Pilot excludes persistence, migrations, endpoints, authentication, UI, dependencies and S1 behavior changes. S3/S4 remain excluded.
+- Use the approved 2026-12-11 pilot plan and preserve the B01 invariants and existing security controls.
 - New sensitive product/privacy/public-contract decisions, destructive migrations, spending and production deployment require applicable human gates. Continue unaffected authorized work.
 - Keep DAY_CI_ENABLED disabled/unset; no hosted dispatch without verified included quota or spending approval. No production deployment inferred.
 - Preserve history, verify private repository before publication, never force-push, never log/store credentials in URLs/files. No destructive operations without authority.

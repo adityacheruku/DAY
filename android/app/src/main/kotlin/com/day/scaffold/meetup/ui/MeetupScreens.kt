@@ -435,10 +435,13 @@ private fun MyActivityScreen(
     }
 }
 
+internal fun profileDisplayName(name: String, age: Int?): String =
+    if (age == null) name else "$name, $age"
+
 @Composable
 private fun ProfileScreen(
     name: String,
-    age: Int,
+    age: Int?,
     onOpenDobCorrection: (() -> Unit)? = null,
     onOpenSessionManagement: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
@@ -458,7 +461,7 @@ private fun ProfileScreen(
         Spacer(modifier = Modifier.height(24.dp))
         Text(text = "Name and age", style = DayTypography.Secondary)
         Spacer(modifier = Modifier.height(4.dp))
-        Text(text = "$name, $age", style = DayTypography.Body)
+        Text(text = profileDisplayName(name, age), style = DayTypography.Body)
         if (onOpenDobCorrection != null || onOpenSessionManagement != null || onSignOut != null) {
             Spacer(modifier = Modifier.height(28.dp))
             HorizontalDivider(thickness = 1.dp, color = DayPalette.SubtleDivider)

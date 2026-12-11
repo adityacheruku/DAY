@@ -30,8 +30,9 @@ data class MeetupUiState(
     val accessBlocked: MeetupFailure.AuthBlocked? = null,
     val offlineError: String? = null,
     val actionBanner: String? = null,
-    val profileName: String = "Aarav Mehta",
-    val profileAge: Int = 28,
+    val profileName: String = "",
+    val profileAge: Int? = null,
+    val profileAccountId: String? = null,
 ) {
     val activeMeetup: MeetupSummary?
         get() = activeMeetupId?.let { id -> meetups.firstOrNull { it.planId == id } }
@@ -45,8 +46,8 @@ data class MeetupUiState(
 class MeetupController(
     private val repository: MeetupRepository,
     private val scope: CoroutineScope,
-    profileName: String = "Aarav Mehta",
-    profileAge: Int = 28,
+    profileName: String = "",
+    profileAge: Int? = null,
     private val unresolvedStore: UnresolvedWithdrawalStore = InMemoryUnresolvedWithdrawalStore(),
     accountId: String? = null,
 ) {
@@ -64,24 +65,26 @@ class MeetupController(
     )
     val uiState: StateFlow<MeetupUiState> = _uiState.asStateFlow()
 
-    fun setAuthenticatedAccount(accountId: String?, profileName: String, profileAge: Int) {
+    fun setAuthenticatedAccount(accountId: String?, profileName: String, profileAge: Int?) {
         synchronized(orderLock) {
-            if (accountId != currentAccountId) {
-                // PR22-R2: Advance account epoch when switching accounts so in-flight responses
-                // from the prior account cannot enter the next account's state.
+            val accountChanged = accountId != currentAccountId
+            if (accountChanged) {
+                // Invalidate responses and clear the previous account's visible state.
                 accountEpoch += 1L
                 latestListSeq = 0L
                 latestAccessSeq = 0L
                 latestPlanSeq.clear()
                 currentAccountId = accountId
             }
-        }
-        _uiState.update {
-            it.copy(
-                profileName = profileName,
-                profileAge = profileAge,
-                accessBlocked = null,
-            )
+            _uiState.update { previous ->
+                val state = if (accountChanged) MeetupUiState() else previous
+                state.copy(
+                    profileAccountId = accountId,
+                    profileName = profileName,
+                    profileAge = profileAge,
+                    accessBlocked = null,
+                )
+            }
         }
     }
 
