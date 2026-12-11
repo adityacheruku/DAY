@@ -101,6 +101,7 @@ def test_apply_reapply_and_detect_changed_migration(
             "0002_auth_accounts.sql",
             "0003_auth_blockers.sql",
             "0004_invalidate_legacy_otps.sql",
+            "0005_auth_nonce_cleanup.sql",
         )
         assert first.skipped_versions == ()
 
@@ -113,6 +114,7 @@ def test_apply_reapply_and_detect_changed_migration(
             "0002_auth_accounts.sql",
             "0003_auth_blockers.sql",
             "0004_invalidate_legacy_otps.sql",
+            "0005_auth_nonce_cleanup.sql",
         )
 
         # Verify created tables and unique constraints exist on fresh connection.
@@ -147,7 +149,11 @@ def test_apply_reapply_and_detect_changed_migration(
             )
             with _connect_isolated(postgres_server, legacy_db, monkeypatch) as conn:
                 upg_res = apply_migrations(conn, migrations_dir=mig_dir)
-            assert upg_res.applied_versions == ("0003_auth_blockers.sql", "0004_invalidate_legacy_otps.sql")
+            assert upg_res.applied_versions == (
+                "0003_auth_blockers.sql",
+                "0004_invalidate_legacy_otps.sql",
+                "0005_auth_nonce_cleanup.sql",
+            )
             assert upg_res.skipped_versions == (
                 "0001_b01_plans_and_requests.sql",
                 "0002_auth_accounts.sql",
