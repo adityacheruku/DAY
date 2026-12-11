@@ -488,6 +488,26 @@ class PgAuthTransaction:
         ).fetchone()
         return row is not None
 
+    def purge_expired_auth_nonces(self, *, cutoff: datetime, limit: int) -> int:
+        # SKIP LOCKED: concurrent purgers take disjoint rows, so they never block or deadlock.
+        rows = self._conn.execute(
+            "DELETE FROM auth_nonces WHERE nonce IN ("
+            "SELECT nonce FROM auth_nonces WHERE expires_at < %s "
+            "ORDER BY expires_at LIMIT %s FOR UPDATE SKIP LOCKED) RETURNING nonce",
+            (cutoff, limit),
+        ).fetchall()
+        return len(rows)
+
+    def purge_old_nonce_counters(self, *, cutoff: datetime, limit: int) -> int:
+        rows = self._conn.execute(
+            "DELETE FROM otp_abuse_limits WHERE ctid IN ("
+            "SELECT ctid FROM otp_abuse_limits "
+            "WHERE scope_kind IN ('nonce_ip', 'nonce_acct') AND window_start < %s "
+            "LIMIT %s FOR UPDATE SKIP LOCKED) RETURNING scope_kind",
+            (cutoff, limit),
+        ).fetchall()
+        return len(rows)
+
     def acquire_otp_binding_lock(
         self, *, phone_hash: str, purpose: str, account_id: str | None
     ) -> None:

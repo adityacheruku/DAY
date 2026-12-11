@@ -262,6 +262,18 @@ class _AuthTx:
         self._st.nonces[nonce] = replace(rec, used_at=used_at)
         return True
 
+    def purge_expired_auth_nonces(self, *, cutoff: datetime, limit: int) -> int:
+        doomed = sorted((r for r in self._st.nonces.values() if r.expires_at < cutoff), key=lambda r: r.expires_at)[:limit]
+        for r in doomed:
+            del self._st.nonces[r.nonce]
+        return len(doomed)
+
+    def purge_old_nonce_counters(self, *, cutoff: datetime, limit: int) -> int:
+        doomed = [k for k in self._st.abuse_limits if k[0] in ("nonce_ip", "nonce_acct") and k[2] < cutoff][:limit]
+        for k in doomed:
+            del self._st.abuse_limits[k]
+        return len(doomed)
+
     def acquire_otp_binding_lock(self, *, phone_hash: str, purpose: str, account_id: str | None) -> None:
         return None
 

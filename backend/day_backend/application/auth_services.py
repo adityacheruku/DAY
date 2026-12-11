@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 import hashlib
 import hmac
+import ipaddress
 import uuid
 
 from day_backend.application.auth_ports import (
@@ -115,8 +116,24 @@ class AuthPolicyConfig:
     dob_review_note_retention_days: int = 90
     default_otp_channel: str = "whatsapp"
     sms_fallback_enabled: bool = False
+    # Nonce issuance budgets (issue #25). Pilot defaults; override via DAY_NONCE_* env vars.
+    nonce_max_per_ip_window: int = 10
+    nonce_max_per_account_window: int = 20
+    nonce_rate_window_seconds: int = 3600
+    nonce_purge_batch: int = 200
+    nonce_purge_grace_seconds: int = 3600
 
     def __post_init__(self) -> None:
+        if not (1 <= self.nonce_max_per_ip_window <= 1000):
+            raise ValueError("nonce_max_per_ip_window must be between 1 and 1000.")
+        if not (1 <= self.nonce_max_per_account_window <= 1000):
+            raise ValueError("nonce_max_per_account_window must be between 1 and 1000.")
+        if not (60 <= self.nonce_rate_window_seconds <= 86400):
+            raise ValueError("nonce_rate_window_seconds must be between 60 and 86400.")
+        if not (1 <= self.nonce_purge_batch <= 1000):
+            raise ValueError("nonce_purge_batch must be between 1 and 1000.")
+        if not (0 <= self.nonce_purge_grace_seconds <= 86400):
+            raise ValueError("nonce_purge_grace_seconds must be between 0 and 86400.")
         if not (4 <= self.otp_length <= 10):
             raise ValueError("otp_length must be between 4 and 10.")
         if not (60 <= self.otp_ttl_seconds <= 900):
@@ -656,6 +673,7 @@ class AuthService:
         *,
         purpose: str,
         account_id: str | None = None,
+        client_ip: str | None = None,
     ) -> NonceResult:
         policy = self._require_policy()
         if policy is None:
@@ -668,15 +686,48 @@ class AuthService:
         if purpose in ("link_google", "new_device_backup") and account_id is None:
             return NonceResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.SESSION_SCOPE_INVALID)
 
+        # Budget key: anonymous recovery -> hashed client IP (one shared bucket when unknown);
+        # authenticated purposes -> hashed account id. Raw values are never stored.
+        if purpose == "recovery_start":
+            scope_kind, limit = "nonce_ip", policy.nonce_max_per_ip_window
+            ip = _nonce_ip_bucket(client_ip)
+            scope_key = (
+                hmac_digest(self._pepper, "nonce-ip", ip)
+                if ip
+                else hmac_digest(self._pepper, "nonce-ip-unknown")
+            )
+        else:
+            scope_kind, limit = "nonce_acct", policy.nonce_max_per_account_window
+            scope_key = hmac_digest(self._pepper, "nonce-acct", str(account_id))
+
         nonce = generate_nonce()
         try:
             with self._uow.write_transaction() as tx:
                 now = tx.read_clock()
+                window_start = _otp_window_start(now, window_seconds=policy.nonce_rate_window_seconds)
+                count = tx.increment_abuse_counter(
+                    scope_kind=scope_kind,
+                    scope_key_hash=scope_key,
+                    window_start=window_start,
+                    kind="dispatch",
+                )
+                if count > limit:
+                    # Return (never raise) so the transaction commits and the counter persists.
+                    return NonceResult(outcome=AuthOutcome.REJECTED, reason=AuthReason.RATE_LIMITED)
                 tx.insert_auth_nonce(
                     nonce=nonce,
                     account_id=account_id,
                     purpose=purpose,
                     expires_at=now + timedelta(seconds=policy.nonce_ttl_seconds),
+                )
+                # Bounded opportunistic cleanup; no scheduler exists, so traffic drives it.
+                tx.purge_expired_auth_nonces(
+                    cutoff=now - timedelta(seconds=policy.nonce_purge_grace_seconds),
+                    limit=policy.nonce_purge_batch,
+                )
+                tx.purge_old_nonce_counters(
+                    cutoff=window_start - timedelta(seconds=policy.nonce_rate_window_seconds),
+                    limit=policy.nonce_purge_batch,
                 )
             return NonceResult(
                 outcome=AuthOutcome.APPLIED,
@@ -2238,6 +2289,45 @@ def _to_dob_correction_summary(
         reviewed_at=record.reviewed_at,
         outcome_message=msg,
     )
+
+
+def _nonce_ip_bucket(client_ip: str | None) -> str:
+    """Normalize an IP for budgeting: IPv6 -> its /64, IPv4-mapped IPv6 -> IPv4; blank -> ''."""
+    raw = (client_ip or "").strip()
+    try:
+        addr = ipaddress.ip_address(raw)
+    except ValueError:
+        return raw  # e.g. 'peer:<non-ip transport>' or blank (blank = shared unknown bucket)
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
+
+
+_NONCE_ENV_FIELDS = {
+    "DAY_NONCE_MAX_PER_IP_WINDOW": "nonce_max_per_ip_window",
+    "DAY_NONCE_MAX_PER_ACCOUNT_WINDOW": "nonce_max_per_account_window",
+    "DAY_NONCE_RATE_WINDOW_SECONDS": "nonce_rate_window_seconds",
+    "DAY_NONCE_PURGE_BATCH": "nonce_purge_batch",
+    "DAY_NONCE_PURGE_GRACE_SECONDS": "nonce_purge_grace_seconds",
+}
+
+
+def nonce_policy_overrides_from_env(environ: Mapping[str, str]) -> dict[str, int]:
+    """Read DAY_NONCE_* integer overrides; unset names are skipped, bad values raise ValueError.
+
+    Use with ``dataclasses.replace(policy, **overrides)``; range checks happen in AuthPolicyConfig.
+    """
+    out: dict[str, int] = {}
+    for env_name, field in _NONCE_ENV_FIELDS.items():
+        if env_name not in environ:
+            continue
+        raw = environ[env_name].strip()
+        if not raw.isascii() or not raw.isdigit():
+            raise ValueError(f"{env_name} must be a non-negative integer.")
+        out[field] = int(raw)
+    return out
 
 
 def _otp_window_start(evaluated_at: datetime, *, window_seconds: int) -> datetime:

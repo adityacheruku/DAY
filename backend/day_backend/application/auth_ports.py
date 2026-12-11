@@ -212,6 +212,12 @@ class AuthTransaction(Protocol):
     def consume_auth_nonce(
         self, *, nonce: str, account_id: str | None, purpose: str, used_at: datetime
     ) -> bool: ...
+    def purge_expired_auth_nonces(self, *, cutoff: datetime, limit: int) -> int:
+        """Delete at most `limit` nonces (used or not) whose expires_at is before `cutoff`."""
+        ...
+    def purge_old_nonce_counters(self, *, cutoff: datetime, limit: int) -> int:
+        """Delete at most `limit` nonce_ip/nonce_acct counters with window_start before `cutoff`."""
+        ...
 
     # OTP challenges & multi-instance dispatches
     def acquire_otp_binding_lock(
