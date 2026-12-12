@@ -1,4 +1,4 @@
-"""Reviewed meetup catalog read from the ``catalog_meetups`` table (migration 0006)."""
+"""Reviewed catalog read from ``catalog_movies`` and ``catalog_theatres`` (migration 0008)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ import time
 from typing import Any
 
 _MAX_ROWS = 5000
-_SQL = f"SELECT movie_id, theatre_id, title, venue FROM catalog_meetups LIMIT {_MAX_ROWS}"
+# Archived rows are included: existing meetups keep their names.
+_MOVIES_SQL = f"SELECT movie_id, title FROM catalog_movies LIMIT {_MAX_ROWS}"
+_THEATRES_SQL = f"SELECT theatre_id, name FROM catalog_theatres LIMIT {_MAX_ROWS}"
 
 
 @dataclass(frozen=True)
@@ -18,11 +20,11 @@ class CatalogDisplay:
     venue: str
 
 
-_UNAVAILABLE = CatalogDisplay("Unavailable", "Unavailable")
+_UNAVAILABLE = "Unavailable"
 
 
 class DbCatalog:
-    """Whole table cached for ``ttl_seconds``. Unknown refs show "Unavailable"; nothing is invented.
+    """Both tables cached for ``ttl_seconds``. Unknown refs show "Unavailable"; nothing is invented.
 
     If a refresh fails, the last good data is kept; with none, every ref shows "Unavailable".
     """
@@ -38,7 +40,8 @@ class DbCatalog:
         self._ttl = ttl_seconds
         self._clock = clock
         self._lock = threading.Lock()
-        self._rows: dict[tuple[str, str], CatalogDisplay] = {}
+        self._movies: dict[str, str] = {}
+        self._theatres: dict[str, str] = {}
         self._loaded_at: float | None = None
 
     def resolve_meetup(self, movie_id: str, theatre_id: str) -> CatalogDisplay:
@@ -46,13 +49,17 @@ class DbCatalog:
             now = self._clock()
             if self._loaded_at is None or now - self._loaded_at >= self._ttl:
                 self._refresh(now)
-            return self._rows.get((movie_id, theatre_id), _UNAVAILABLE)
+            return CatalogDisplay(
+                self._movies.get(movie_id, _UNAVAILABLE),
+                self._theatres.get(theatre_id, _UNAVAILABLE),
+            )
 
     def _refresh(self, now: float) -> None:
         conn = None
         try:
             conn = self._connect()
-            rows = conn.execute(_SQL).fetchall()
+            movies = conn.execute(_MOVIES_SQL).fetchall()
+            theatres = conn.execute(_THEATRES_SQL).fetchall()
         except Exception:
             self._loaded_at = now  # back off for one TTL instead of retrying on every call
             return
@@ -62,5 +69,6 @@ class DbCatalog:
                     conn.close()
                 except Exception:
                     pass
-        self._rows = {(m, t): CatalogDisplay(title, venue) for m, t, title, venue in rows}
+        self._movies = dict(movies)
+        self._theatres = dict(theatres)
         self._loaded_at = now

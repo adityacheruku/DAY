@@ -384,3 +384,5 @@ Remaining limits: in-memory prototype resets on recreation/process loss; no dura
 - **Evidence:** RED (9 of 10 failed; the tenth passed for the wrong reason and was tightened), then GREEN. PostgreSQL 17.12 (tag image, Windows Docker harness copy): 52 passed, 1 known Windows-only failure (`test_unavailable_postgres_fails_with_connection_refused`). Backend 809 passed; foundation 20 passed, 1 known CRLF failure.
 - **Review:** independent read-only review found no production bug and two test gaps (cancelled/past plans not covered; deletion race accepted either result). Both closed; removing either the status or the start-time filter now fails the new test.
 - **Before the PR 3 route is used:** migration 0008 must be applied. There is no production migration runner; `apply_migrations` is run by the operator.
+
+**Change before merge (user decision, 12 Dec 2026):** the movie and theatre catalog is two lists, not pairs. Migration `0008_catalog_theatres_movies.sql` replaces the earlier 0008, `DbCatalog` and the create lookup read the new tables, and `catalog_meetups` is left unused. The PR 3 route gains `GET /slice/v1/catalog`. Catalog owner not yet named.

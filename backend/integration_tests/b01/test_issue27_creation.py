@@ -43,10 +43,8 @@ def pair(migrated):
     movies, theatre = (f"m1-{tag}", f"m2-{tag}"), f"t-{tag}"
     with migrated.connect() as conn, conn.transaction():
         for movie in movies:
-            conn.execute(
-                "INSERT INTO catalog_meetups (movie_id, theatre_id, title, venue) VALUES (%s, %s, 'F', 'H')",
-                (movie, theatre),
-            )
+            conn.execute("INSERT INTO catalog_movies (movie_id, title) VALUES (%s, 'F')", (movie,))
+        conn.execute("INSERT INTO catalog_theatres (theatre_id, name) VALUES (%s, 'H')", (theatre,))
     return movies, theatre
 
 
@@ -129,18 +127,29 @@ def _race_behind_account_lock(server, account_id: str, *calls):
         return [future.result(timeout=10) for future in futures]
 
 
-def test_catalog_timezone_column_defaults_and_rejects_blank(migrated, pair) -> None:
+def test_theatre_timezone_defaults_and_rejects_blank(migrated, pair) -> None:
     with migrated.connect() as conn:
         with conn.transaction():
             value = conn.execute(
-                "SELECT theatre_timezone FROM catalog_meetups WHERE theatre_id = %s LIMIT 1", (pair[1],)
+                "SELECT timezone FROM catalog_theatres WHERE theatre_id = %s", (pair[1],)
             ).fetchone()[0]
         assert value == "Asia/Kolkata"
         for bad in ("", " Asia/Kolkata", "x" * 65, None):
             with pytest.raises(psycopg.errors.IntegrityError), conn.transaction():
                 conn.execute(
-                    "UPDATE catalog_meetups SET theatre_timezone = %s WHERE theatre_id = %s", (bad, pair[1])
+                    "UPDATE catalog_theatres SET timezone = %s WHERE theatre_id = %s", (bad, pair[1])
                 )
+
+
+@pytest.mark.parametrize("table, column, index", [("catalog_movies", "movie_id", 0), ("catalog_theatres", "theatre_id", 1)])
+def test_archived_catalog_entry_cannot_be_used(migrated, pair, table, column, index) -> None:
+    organizer = _account(migrated)
+    key = pair[0][0] if index == 0 else pair[1]
+    with migrated.connect() as conn, conn.transaction():
+        conn.execute(f"UPDATE {table} SET active = false WHERE {column} = %s", (key,))
+    result = _service(migrated).create_meetup(**_args(organizer, pair))
+    assert result.reason is Reason.UNKNOWN_CATALOG_ENTRY
+    assert _plans(migrated, organizer) == []
 
 
 def test_created_meetup_is_stored_and_works_with_list_detail_and_join(migrated, pair) -> None:

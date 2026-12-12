@@ -208,8 +208,9 @@ class _PostgresMeetupTransaction(MeetupTransaction):
 
     def get_catalog_timezone(self, movie_id: str, theatre_id: str) -> str | None:
         row = self._conn.execute(
-            "SELECT theatre_timezone FROM catalog_meetups WHERE movie_id = %s AND theatre_id = %s",
-            (movie_id, theatre_id),
+            "SELECT t.timezone FROM catalog_theatres t, catalog_movies m "
+            "WHERE t.theatre_id = %s AND t.active AND m.movie_id = %s AND m.active",
+            (theatre_id, movie_id),
         ).fetchone()
         return str(row[0]) if row is not None else None
 
