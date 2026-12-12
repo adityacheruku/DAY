@@ -386,3 +386,13 @@ Remaining limits: in-memory prototype resets on recreation/process loss; no dura
 - **Before the PR 3 route is used:** migration 0008 must be applied. There is no production migration runner; `apply_migrations` is run by the operator.
 
 **Change before merge (user decision, 12 Dec 2026):** the movie and theatre catalog is two lists, not pairs. Migration `0008_catalog_theatres_movies.sql` replaces the earlier 0008, `DbCatalog` and the create lookup read the new tables, and `catalog_meetups` is left unused. The PR 3 route gains `GET /slice/v1/catalog`. Catalog owner not yet named.
+
+---
+
+# Active execution contract — issue #30 catalog CSV import (2026-12-12)
+
+- **Authority:** the user asked for the import script after #27 PR 3. Stacked on PR #73. No database was changed.
+- **Scope:** `backend/import_catalog.py` (CSV to one SQL transaction) and its tests.
+- **Choice made by Claude, to confirm:** an existing id is updated (needed to hide rows and fix typos); rows absent from the CSV are left alone.
+- **Evidence:** RED (module missing; then 3 failures for review findings), GREEN: backend 837 passed; foundation 20 passed, 1 known CRLF failure; PostgreSQL 17.12 (tag image, Windows Docker harness copy) 66 passed, 1 known Windows-only failure.
+- **Review:** independent read-only review found no blocking bug. Fixed: Excel `TRUE`/`FALSE`, the missing stop-on-error `psql` command, the stale-output warning; the fixes were not re-reviewed. The rollback integration test runs the script as one query, so it does not itself prove `BEGIN`/`COMMIT`; the reviewer checked that with `psql`.

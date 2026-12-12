@@ -47,7 +47,16 @@ Hide old entries with `active = false`; **never delete**, because existing meetu
 
 Every meetup screen says the organizer entered the time. No "confirmed showtime", no ticket language (B01-5).
 
-## Loading the lists (follow-up, not built yet)
+## Loading the lists
+
+Built as `backend/import_catalog.py`; it writes a `.sql` file and never connects to a database:
+
+```sh
+uv run --locked python import_catalog.py --movies movies.csv --theatres theatres.csv --checked-on 2026-12-12 --out catalog.sql
+psql -X -v ON_ERROR_STOP=1 -f catalog.sql
+```
+
+Headers: `movie_id,title,active` and `theatre_id,name,timezone,active`. An existing id is updated, so changing a title or name also changes it on existing meetups. Rows left out of the file stay as they are.
 
 Two small CSV files (`theatres.csv`, `movies.csv`) and a local script that writes one SQL transaction. One bad row means **nothing** is applied: blank name, unknown timezone, or a repeated id. Acceptance test: a file with one bad row leaves the tables unchanged.
 
