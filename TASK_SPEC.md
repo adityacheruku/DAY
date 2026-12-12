@@ -361,3 +361,15 @@ Remaining limits: in-memory prototype resets on recreation/process loss; no dura
 - **Pilot defaults (approved by owner 2026-12-11):** 10 nonces per IP per hour (approved first); 20 per account per hour (proposed by Claude, approved by owner afterwards the same day); TTL unchanged (300s).
 - **Evidence:** `backend/tests/test_auth_nonce_limits.py`; Postgres concurrency test in `backend/integration_tests/b01/test_auth_postgres.py`.
 - **Limits:** no scheduler, so cleanup depends on traffic; shared mobile IPs share one budget; production startup wiring of the env loader does not exist yet; per-IP limits do not bound total table size against many IPs or a large IPv6 range, and the owner declined a global cap.
+
+---
+
+# Active execution contract — issue #27 create meetup, PR 1 of 3 (2026-12-12)
+
+- **Authority:** the user approved the #27 contract draft (`docs/api/issue-27-create-meetup-contract-proposal.md`) and said to start. No route, adapter, migration, merge or deployment in this PR.
+- **Scope:** `backend/day_backend/domain/plan_creation.py`, `backend/day_backend/application/creation.py`, `backend/tests/test_meetup_creation_service.py`.
+- **Acceptance:** the PR 1 test list in the contract passes under `-W error`; existing backend tests stay green.
+- **Evidence:** RED (module missing), then review-finding RED (7 failed), then GREEN: 53 new tests, 809 full backend, warnings as errors. Foundation: 20 passed, 1 known Windows line-ending failure.
+- **Review:** independent read-only review found two raising inputs (extreme years, broken catalog timezone) and a weak test double; all three fixed. The fixes were not re-reviewed.
+- **For PR 2:** `lock_organizer` takes `FOR UPDATE` and excludes age-restricted accounts; `insert_plan` marks the transaction as written; migration 0008; concurrency tests for the limit of 5 and the similar-meetup warning.
+- **For PR 3:** pass `require_active_account=actor.account_backed`; reject over-long, untrimmed or NUL identifiers in the request schema.
