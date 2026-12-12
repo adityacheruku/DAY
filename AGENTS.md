@@ -38,6 +38,16 @@ Hosted CI is off, so checks run locally, chosen by impact. If a change fits two 
 - Agents do not run Android build or emulator commands; they give the user the commands.
 - Each PR states what ran and what did not. A skipped hosted check is not a pass. A high-impact Android PR is not merged before the user's build result is in it.
 
+## Self-check before review
+
+Misses found in past reviews. Check the ones the change touches, including old code that a new flow now reaches.
+
+- **Late replies:** before a late result changes the screen or session, check it belongs to the current session and the change still makes sense.
+- **Ended session:** a 401 from any call, follow-up reads included, clears the session and returns to sign-in.
+- **Inputs:** the chosen keyboard can type every character the field requires.
+- **Tests:** a fake server checks the headers the real one needs. Name the wiring no test covers.
+- **Library behaviour:** before claiming the app does not read or send something, check what the library does, or say it was not checked.
+
 ## Worktree cleanup
 
 Remove a worktree once its work is finished: PR merged or closed, and no uncommitted or untracked files. Otherwise keep it.
