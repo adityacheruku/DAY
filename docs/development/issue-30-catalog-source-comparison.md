@@ -56,7 +56,7 @@ uv run --locked python import_catalog.py --movies movies.csv --theatres theatres
 psql -X -v ON_ERROR_STOP=1 -f catalog.sql
 ```
 
-Headers: `movie_id,title,active` and `theatre_id,name,timezone,active`. An existing id is updated, so changing a title or name also changes it on existing meetups. Rows left out of the file stay as they are.
+Headers: `movie_id,title,active` and `theatre_id,name,timezone,active`. For an existing id only `active` changes; a different title, name or timezone stops the load unless `--allow-changes` is given, because past meetups show the current names. Rows left out of the file stay as they are.
 
 Two small CSV files (`theatres.csv`, `movies.csv`) and a local script that writes one SQL transaction. One bad row means **nothing** is applied: blank name, unknown timezone, or a repeated id. Acceptance test: a file with one bad row leaves the tables unchanged.
 

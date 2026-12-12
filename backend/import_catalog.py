@@ -2,8 +2,13 @@
 
 It never connects to a database: review the .sql file, then run it with
     psql -X -v ON_ERROR_STOP=1 -f catalog.sql
-One bad row means no file is written. Existing ids are updated, rows that are not
-in the CSV are left alone, and nothing is deleted (hide a row with active=false).
+One bad row means no file is written. Rows that are not in the CSV are left alone,
+and nothing is deleted (hide a row with active=false).
+
+Past meetups show the current catalog names, so for an existing id only "active"
+may change. A different title, name or timezone stops the whole load with a
+"null value in column" error. Use a new id for a different film or theatre; pass
+--allow-changes only to correct a mistake.
 
     uv run --locked python import_catalog.py --movies movies.csv --theatres theatres.csv \\
         --checked-on 2026-12-12 --out catalog.sql
@@ -85,11 +90,17 @@ def _literal(column: str, value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _upsert(table: str, columns: tuple[str, ...], rows: list[list[str]]) -> str:
+def _upsert(table: str, columns: tuple[str, ...], rows: list[list[str]], allow_changes: bool) -> str:
     values = ",\n".join(
         "    (" + ", ".join(map(_literal, columns, row)) + ")" for row in rows
     )
-    updates = ", ".join(f"{column} = EXCLUDED.{column}" for column in columns[1:])
+    # A CASE with no ELSE gives NULL, which the NOT NULL column refuses: the load aborts.
+    updates = ", ".join(
+        f"{column} = EXCLUDED.{column}"
+        if allow_changes or column == "active"
+        else f"{column} = CASE WHEN {table}.{column} = EXCLUDED.{column} THEN EXCLUDED.{column} END"
+        for column in columns[1:]
+    )
     return (
         f"INSERT INTO {table} ({', '.join(columns)}) VALUES\n{values}\n"
         f"ON CONFLICT ({columns[0]}) DO UPDATE SET {updates};\n"
@@ -103,16 +114,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--checked-on", type=date.fromisoformat, required=True,
                         help="Date the owner checked these rows (YYYY-MM-DD).")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--allow-changes", action="store_true",
+                        help="Also change the names and timezones of existing ids.")
     args = parser.parse_args(argv)
     inputs = [(args.movies, _MOVIES), (args.theatres, _THEATRES)]
     if not any(path for path, _ in inputs):
         parser.error("give --movies, --theatres or both")
+    if args.out.suffix.lower() != ".sql":
+        parser.error("--out must be a .sql file, so a CSV is never overwritten")
 
     errors: list[str] = []
     statements = []
     for path, (table, columns) in inputs:
         if path is not None:
-            statements.append(_upsert(table, columns, _read(path, columns, errors)))
+            statements.append(_upsert(table, columns, _read(path, columns, errors), args.allow_changes))
     if errors:
         stale = f" {args.out} is from an earlier run; do not use it." if args.out.exists() else ""
         print("\n".join(errors), "Nothing was written." + stale, sep="\n", file=sys.stderr)

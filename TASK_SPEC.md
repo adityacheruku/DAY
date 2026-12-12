@@ -393,6 +393,7 @@ Remaining limits: in-memory prototype resets on recreation/process loss; no dura
 
 - **Authority:** the user asked for the import script after #27 PR 3. Stacked on PR #73. No database was changed.
 - **Scope:** `backend/import_catalog.py` (CSV to one SQL transaction) and its tests.
-- **Choice made by Claude, to confirm:** an existing id is updated (needed to hide rows and fix typos); rows absent from the CSV are left alone.
+- **Choice made by Claude:** for an existing id only `active` changes unless `--allow-changes` is given (tightened after external review); rows absent from the CSV are left alone.
 - **Evidence:** RED (module missing; then 3 failures for review findings), GREEN: backend 837 passed; foundation 20 passed, 1 known CRLF failure; PostgreSQL 17.12 (tag image, Windows Docker harness copy) 66 passed, 1 known Windows-only failure.
 - **Review:** independent read-only review found no blocking bug. Fixed: Excel `TRUE`/`FALSE`, the missing stop-on-error `psql` command, the stale-output warning; the fixes were not re-reviewed. The rollback integration test runs the script as one query, so it does not itself prove `BEGIN`/`COMMIT`; the reviewer checked that with `psql`.
+- **External review (12 Dec):** `--out` must be `.sql` (it could overwrite an input CSV); silent renames now need `--allow-changes`. Tests failed first.

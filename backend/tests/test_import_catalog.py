@@ -29,6 +29,7 @@ def test_valid_files_write_one_transaction(tmp_path) -> None:
     assert code == 0
     lines = sql.splitlines()
     assert lines.count("BEGIN;") == lines.count("COMMIT;") == 1
+    assert "SET LOCAL standard_conforming_strings = on;" in lines
     assert "2026-12-12" in sql
     assert "('m-2', 'Ravi''s Day, Part 2', false)" in sql
     assert "('t-1', 'Lantern Hall, Kukatpally', 'Asia/Kolkata', true)" in sql
@@ -115,3 +116,27 @@ def test_failed_run_warns_that_an_older_output_file_is_stale(tmp_path, capsys) -
     assert code == 1
     assert out.read_bytes() == old
     assert "from an earlier run" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name", ["movies.csv", "other.csv"])
+def test_output_must_be_a_sql_file_so_a_csv_is_never_overwritten(tmp_path, name) -> None:
+    movies = tmp_path / "movies.csv"
+    movies.write_text(MOVIES, encoding="utf-8")
+    (tmp_path / "other.csv").write_text(THEATRES, encoding="utf-8")
+    before = (tmp_path / name).read_bytes()
+    with pytest.raises(SystemExit):
+        main(["--movies", str(movies), "--checked-on", "2026-12-12", "--out", str(tmp_path / name)])
+    assert (tmp_path / name).read_bytes() == before
+
+
+def test_names_and_timezones_of_existing_ids_are_guarded_unless_allowed(tmp_path) -> None:
+    _, out = _run(tmp_path, movies=MOVIES, theatres=THEATRES)
+    sql = out.read_text(encoding="utf-8")
+    for column in ("title", "name", "timezone"):
+        assert f"{column} = CASE WHEN" in sql
+    assert "active = EXCLUDED.active" in sql
+
+    code = main(["--movies", str(tmp_path / "movies.csv"), "--checked-on", "2026-12-12",
+                 "--out", str(out), "--allow-changes"])
+    sql = out.read_text(encoding="utf-8")
+    assert code == 0 and "CASE" not in sql and "title = EXCLUDED.title" in sql
