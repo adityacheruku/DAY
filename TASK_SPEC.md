@@ -398,3 +398,14 @@ Remaining limits: in-memory prototype resets on recreation/process loss; no dura
 - **Review:** independent read-only review found no blocking bug. Its untested-production-wiring finding is closed (test fails without the wiring); that test was not re-reviewed.
 - **Known limits:** very deeply nested or non-UTF-8 bodies get FastAPI's 400 rather than `ErrorEnvelope` (unchanged behaviour); a catalog row added under 30s ago can show as "Unavailable" in meetup names; `dev_slice_server.py` does not serve the two new routes.
 - **External review (12 Dec):** fixed `+04:90` offsets being accepted (test failed first), the client retry rule (keep the saved request on 401/403), the status list and the rollout order. Not changed: the warning stays client-side; the 201 body stays a fresh read.
+
+---
+
+# Active execution contract — issue #30 catalog CSV import (2026-12-12)
+
+- **Authority:** the user asked for the import script after #27 PR 3. Stacked on PR #73. No database was changed.
+- **Scope:** `backend/import_catalog.py` (CSV to one SQL transaction) and its tests.
+- **Choice made by Claude:** for an existing id only `active` changes unless `--allow-changes` is given (tightened after external review); rows absent from the CSV are left alone.
+- **Evidence:** RED (module missing; then 3 failures for review findings), GREEN: backend 837 passed; foundation 20 passed, 1 known CRLF failure; PostgreSQL 17.12 (tag image, Windows Docker harness copy) 66 passed, 1 known Windows-only failure.
+- **Review:** independent read-only review found no blocking bug. Fixed: Excel `TRUE`/`FALSE`, the missing stop-on-error `psql` command, the stale-output warning; the fixes were not re-reviewed. The rollback integration test runs the script as one query, so it does not itself prove `BEGIN`/`COMMIT`; the reviewer checked that with `psql`.
+- **External review (12 Dec):** `--out` must be `.sql` (it could overwrite an input CSV); silent renames now need `--allow-changes`. Tests failed first.
