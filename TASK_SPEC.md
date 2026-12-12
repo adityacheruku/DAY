@@ -373,3 +373,14 @@ Remaining limits: in-memory prototype resets on recreation/process loss; no dura
 - **Review:** independent read-only review found two raising inputs (extreme years, broken catalog timezone) and a weak test double; all three fixed. The fixes were not re-reviewed.
 - **For PR 2:** `lock_organizer` takes `FOR UPDATE` and excludes age-restricted accounts; `insert_plan` marks the transaction as written; migration 0008; concurrency tests for the limit of 5 and the similar-meetup warning.
 - **For PR 3:** pass `require_active_account=actor.account_backed`; reject over-long, untrimmed or NUL identifiers in the request schema.
+
+---
+
+# Active execution contract — issue #27 create meetup, PR 2 of 3 (2026-12-12)
+
+- **Authority:** the user asked to start PR 2. Stacked on PR #72. No HTTP route, merge or deployment.
+- **Scope:** create-meetup methods in `adapters/postgres/repository.py`, migration `0008_catalog_theatre_timezone.sql`, `integration_tests/b01/test_issue27_creation.py`, the migration lists in `test_migrations.py`.
+- **Acceptance:** the PR 2 test list in the contract passes on real PostgreSQL, including concurrent limit and similar-meetup tests.
+- **Evidence:** RED (9 of 10 failed; the tenth passed for the wrong reason and was tightened), then GREEN. PostgreSQL 17.12 (tag image, Windows Docker harness copy): 52 passed, 1 known Windows-only failure (`test_unavailable_postgres_fails_with_connection_refused`). Backend 809 passed; foundation 20 passed, 1 known CRLF failure.
+- **Review:** independent read-only review found no production bug and two test gaps (cancelled/past plans not covered; deletion race accepted either result). Both closed; removing either the status or the start-time filter now fails the new test.
+- **Before the PR 3 route is used:** migration 0008 must be applied. There is no production migration runner; `apply_migrations` is run by the operator.

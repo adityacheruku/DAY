@@ -183,6 +183,77 @@ class _PostgresMeetupTransaction(MeetupTransaction):
         ).fetchone()
         return row is not None
 
+    # Create-meetup methods (issue #27, application/creation.py).
+
+    def lock_organizer(self, account_id: str) -> bool:
+        """Exclusive lock: one organizer's creates run one at a time (accounts before plans)."""
+        try:
+            uuid.UUID(account_id)
+        except ValueError:
+            return False
+        has_accounts = self._conn.execute("SELECT to_regclass('public.accounts')").fetchone()
+        if not has_accounts or has_accounts[0] is None:
+            return False
+        row = self._conn.execute(
+            "SELECT account_id FROM accounts WHERE account_id = %s::uuid AND age_restricted = false FOR UPDATE",
+            (account_id,),
+        ).fetchone()
+        return row is not None
+
+    def get_plan(self, plan_id: str) -> StoredPlan | None:
+        row = self._conn.execute(
+            f"SELECT {_PLAN_COLUMNS} FROM plans WHERE id = %s", (plan_id,)
+        ).fetchone()
+        return _row_to_plan(row) if row is not None else None
+
+    def get_catalog_timezone(self, movie_id: str, theatre_id: str) -> str | None:
+        row = self._conn.execute(
+            "SELECT theatre_timezone FROM catalog_meetups WHERE movie_id = %s AND theatre_id = %s",
+            (movie_id, theatre_id),
+        ).fetchone()
+        return str(row[0]) if row is not None else None
+
+    def list_upcoming_plans(self, organizer_id: str, now: datetime) -> tuple[StoredPlan, ...]:
+        rows = self._conn.execute(
+            f"SELECT {_PLAN_COLUMNS} FROM plans "
+            "WHERE organizer_id = %s AND status = 'active' AND starts_at > %s "
+            "ORDER BY starts_at, id",
+            (organizer_id, now),
+        ).fetchall()
+        return tuple(_row_to_plan(row) for row in rows)
+
+    def insert_plan(
+        self,
+        *,
+        plan_id: str,
+        organizer_id: str,
+        movie_id: str,
+        theatre_id: str,
+        theatre_timezone: str,
+        starts_at: datetime,
+        capacity: int,
+        created_at: datetime,
+    ) -> StoredPlan | None:
+        row = self._conn.execute(
+            f"""
+            INSERT INTO plans (
+                id, organizer_id, movie_id, theatre_id, theatre_timezone,
+                starts_at, capacity, status, cancelled_at, version, created_at, updated_at
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'active', NULL, 1, %s, %s)
+            ON CONFLICT (id) DO NOTHING
+            RETURNING {_PLAN_COLUMNS}
+            """,
+            (plan_id, organizer_id, movie_id, theatre_id, theatre_timezone,
+             starts_at, capacity, created_at, created_at),
+        ).fetchone()
+        if row is None:
+            return None
+        self.wrote = True
+        if self._after_request_write is not None:
+            self._after_request_write()
+        return _row_to_plan(row)
+
     def lock_plan(self, plan_id: str) -> StoredPlan | None:
         row = self._conn.execute(
             f"SELECT {_PLAN_COLUMNS} FROM plans WHERE id = %s FOR UPDATE",
