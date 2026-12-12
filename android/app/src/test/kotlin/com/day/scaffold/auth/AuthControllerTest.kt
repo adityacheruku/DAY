@@ -56,6 +56,7 @@ class AuthControllerTest {
     private var port: Int = 0
     private val executor = Executors.newCachedThreadPool()
     private val recordedCalls = CopyOnWriteArrayList<Pair<String, String>>()
+    private val authByPath = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @Volatile
     private var responder: (String, String, Map<String, Any?>) -> Pair<Int, String> = { _, _, _ -> 404 to "{}" }
@@ -87,6 +88,9 @@ class AuthControllerTest {
                             val idx = line.indexOf(':')
                             if (idx > 0 && line.substring(0, idx).trim().equals("Content-Length", ignoreCase = true)) {
                                 contentLength = line.substring(idx + 1).trim().toIntOrNull() ?: 0
+                            }
+                            if (idx > 0 && line.substring(0, idx).trim().equals("Authorization", ignoreCase = true)) {
+                                authByPath[path] = line.substring(idx + 1).trim()
                             }
                         }
                         val bodyObj = if (contentLength > 0) {
@@ -691,6 +695,10 @@ class AuthControllerTest {
         @Volatile var signinBody: Map<String, Any?> = emptyMap()
         @Volatile var profileBody: Map<String, Any?> = emptyMap()
         @Volatile var statusDown = false
+        @Volatile var expiredAfterSave = false
+        val holdNextStatus = java.util.concurrent.atomic.AtomicBoolean(false)
+        val statusHeld = java.util.concurrent.CountDownLatch(1)
+        val releaseStatus = java.util.concurrent.CountDownLatch(1)
 
         private val state: String
             get() = when {
@@ -715,6 +723,15 @@ class AuthControllerTest {
                 val next = if (profileName == null) "profile" else "meetups"
                 200 to """{"account_id":"acc-g","session_token":"gs.sec","session_id":"gs","new_account":true,"next_step":"$next"}"""
             }
+            path == "/auth/v1/account/logout" ->
+                503 to """{"code":"persistence_unavailable","message":"The service is temporarily unavailable."}"""
+            path == "/auth/v1/account/status" && holdNextStatus.compareAndSet(true, false) -> {
+                statusHeld.countDown()
+                releaseStatus.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                401 to """{"code":"authentication_required","message":"Please sign in to continue."}"""
+            }
+            path == "/auth/v1/account/status" && expiredAfterSave && profileName != null ->
+                401 to """{"code":"authentication_required","message":"Please sign in to continue."}"""
             path == "/auth/v1/account/status" && statusDown ->
                 503 to """{"code":"persistence_unavailable","message":"The service is temporarily unavailable."}"""
             path == "/auth/v1/account/status" -> {
@@ -845,7 +862,12 @@ class AuthControllerTest {
             assertEquals(AuthStage.PROFILE, ctrl.uiState.value.stage)
             fillProfile(ctrl)
             awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS && !it.isBusy }
+            assertEquals("Bearer gs.sec", authByPath["/auth/v1/profile/complete"])
             assertEquals("Riya", ctrl.uiState.value.accountStatus?.displayName)
+
+            // A late Join refusal must not reopen the finished form.
+            ctrl.openProfile()
+            assertEquals(AuthStage.AUTHENTICATED_MEETUPS, ctrl.uiState.value.stage)
             assertEquals("", ctrl.uiState.value.dobInput)
             assertEquals(
                 mapOf("display_name" to "Riya", "declared_dob" to "1999-01-10", "adult_declaration_accepted" to true),
@@ -877,6 +899,41 @@ class AuthControllerTest {
             assertFalse(meetups.uiState.value.isSubmittingAction)
             assertTrue(meetups.uiState.value.meetups.first().hasUnresolvedWithdrawal)
             assertEquals(1, guards.unresolvedKeys().size)
+        }
+    }
+
+    @Test
+    fun `session ending right after the profile is saved returns to sign-in`() {
+        val server = GoogleFirstServer()
+        server.expiredAfterSave = true
+        googleFirst(server, token = "gs.sec") { ctrl, store, _ ->
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
+            ctrl.openProfile()
+            fillProfile(ctrl)
+            awaitAuth(ctrl) { it.stage == AuthStage.WELCOME && !it.isBusy }
+            assertTrue(store.currentSession()?.sessionToken.isNullOrEmpty())
+        }
+    }
+
+    @Test
+    fun `late sign-out check does not clear a newer Google session`() {
+        val server = GoogleFirstServer()
+        googleFirst(server, token = "gs.sec") { ctrl, store, _ ->
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
+            ctrl.logout()
+            awaitAuth(ctrl) { it.logoutUncertain }
+            server.holdNextStatus.set(true)
+            ctrl.cancelFailedSignOut()
+            assertTrue(server.statusHeld.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+            ctrl.forceLocalSignOut()
+            ctrl.signInWithGoogle()
+            awaitAuth(ctrl) { it.stage == AuthStage.PROFILE && !it.isBusy }
+            server.releaseStatus.countDown()
+            Thread.sleep(300)
+
+            assertEquals(AuthStage.PROFILE, ctrl.uiState.value.stage)
+            assertEquals("gs.sec", store.currentSession()?.sessionToken)
         }
     }
 

@@ -28,13 +28,21 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -53,6 +61,9 @@ import com.day.scaffold.auth.domain.AuthStage
 import com.day.scaffold.auth.domain.BackupMethod
 import com.day.scaffold.meetup.ui.DayPalette
 import com.day.scaffold.meetup.ui.DayTypography
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 @Composable
 fun AuthScreenHost(
@@ -406,6 +417,42 @@ private fun WelcomeAuthScreen(
     }
 }
 
+/** Calendar picker; the value stays an ISO YYYY-MM-DD string. The server still decides age. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateOfBirthField(value: String, onChange: (String) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    SecondaryAuthButton(
+        text = if (value.isBlank()) "Choose date of birth" else "Date of birth: $value",
+        onClick = { open = true },
+    )
+    if (!open) return
+
+    fun utcMillis(date: LocalDate) = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val selected = runCatching { utcMillis(LocalDate.parse(value)) }.getOrNull()
+    val picker = rememberDatePickerState(
+        initialSelectedDateMillis = selected,
+        initialDisplayedMonthMillis = selected ?: utcMillis(LocalDate.of(2000, 1, 1)),
+        yearRange = 1900..LocalDate.now().year,
+    )
+    DatePickerDialog(
+        onDismissRequest = { open = false },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    picker.selectedDateMillis?.let {
+                        onChange(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString())
+                    }
+                    open = false
+                },
+            ) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+    ) {
+        DatePicker(state = picker)
+    }
+}
+
 @Composable
 private fun DOBDeclarationScreen(
     state: AuthUiState,
@@ -433,15 +480,7 @@ private fun DOBDeclarationScreen(
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(modifier = Modifier.height(14.dp))
-        OutlinedTextField(
-            value = state.dobInput,
-            onValueChange = onDobChange,
-            label = { Text("Date of birth (YYYY-MM-DD)") },
-            placeholder = { Text("1998-05-14") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        DateOfBirthField(value = state.dobInput, onChange = onDobChange)
         Spacer(modifier = Modifier.height(14.dp))
         Box(
             modifier = Modifier

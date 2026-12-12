@@ -246,7 +246,7 @@ object DobValidation {
         val parsed = try {
             LocalDate.parse(trimmed)
         } catch (_: Exception) {
-            return "Enter date of birth as YYYY-MM-DD."
+            return "Choose your date of birth."
         }
         if (parsed.isAfter(today)) {
             return "Date of birth cannot be in the future."

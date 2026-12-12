@@ -297,6 +297,8 @@ class AuthController(
     fun openProfile() {
         // A late Join refusal must not take over sign-out or account settings.
         if (_uiState.value.stage != AuthStage.AUTHENTICATED_MEETUPS) return
+        // Nor may it reopen a form the server already has.
+        if (_uiState.value.accountStatus?.verificationState != "profile_incomplete") return
         _uiState.update { it.copy(stage = AuthStage.PROFILE, errorMessage = null, infoBanner = null) }
     }
 
@@ -321,7 +323,7 @@ class AuthController(
         // A bad name length and an unreadable date only get a generic request error from the server.
         val localError = when {
             name.isEmpty() || name.length > 100 -> "Display name must be 1 to 100 characters."
-            runCatching { java.time.LocalDate.parse(dob) }.isFailure -> "Enter date of birth as YYYY-MM-DD."
+            runCatching { java.time.LocalDate.parse(dob) }.isFailure -> "Choose your date of birth."
             else -> null
         }
         if (localError != null) {
@@ -352,7 +354,11 @@ class AuthController(
                     _uiState.update { it.copy(dobInput = "", adultDeclarationAccepted = false) }
                     applyServerAccountStatus(status.value)
                 }
-                is AuthResult.Failure -> handleOperationFailure(status.error)
+                is AuthResult.Failure -> if (status.error is AuthFailure.Unauthorized) {
+                    onSessionUnauthorized()
+                } else {
+                    handleOperationFailure(status.error)
+                }
             }
         }
     }
@@ -1116,8 +1122,10 @@ class AuthController(
             )
         }
         if (origin == AuthStage.AUTHENTICATED_MEETUPS || origin == AuthStage.SESSION_MANAGEMENT || origin == AuthStage.AGE_RESTRICTED) {
+            val epoch = authEpoch
             scope.launch {
                 val check = repository.getAccountStatus()
+                if (epoch != authEpoch) return@launch
                 if (check is AuthResult.Failure && check.error is AuthFailure.Unauthorized) {
                     onSessionUnauthorized()
                 }
