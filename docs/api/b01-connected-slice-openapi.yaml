@@ -695,6 +695,101 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorEnvelope'
+  /slice/v1/organizer/meetups:
+    post:
+      summary: Create Meetup
+      operationId: create_meetup_slice_v1_organizer_meetups_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMeetupRequest'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeetupSummaryPayload'
+        '200':
+          description: Retry of a saved meetup
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeetupSummaryPayload'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '409':
+          description: Conflict
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/ErrorEnvelope'
+                - $ref: '#/components/schemas/SimilarMeetupErrorEnvelope'
+                title: Response 409 Create Meetup Slice V1 Organizer Meetups Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
+  /slice/v1/catalog:
+    get:
+      summary: List Catalog
+      operationId: list_catalog_slice_v1_catalog_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+      security:
+      - BearerAuth: []
 components:
   schemas:
     AccessStatusResponse:
@@ -768,6 +863,93 @@ components:
       - plan_version
       - updated_at
       title: CancelPlanResponse
+    CatalogMovie:
+      properties:
+        movie_id:
+          type: string
+          title: Movie Id
+        title:
+          type: string
+          title: Title
+      additionalProperties: false
+      type: object
+      required:
+      - movie_id
+      - title
+      title: CatalogMovie
+    CatalogResponse:
+      properties:
+        movies:
+          items:
+            $ref: '#/components/schemas/CatalogMovie'
+          type: array
+          title: Movies
+        theatres:
+          items:
+            $ref: '#/components/schemas/CatalogTheatre'
+          type: array
+          title: Theatres
+      additionalProperties: false
+      type: object
+      required:
+      - movies
+      - theatres
+      title: CatalogResponse
+    CatalogTheatre:
+      properties:
+        theatre_id:
+          type: string
+          title: Theatre Id
+        name:
+          type: string
+          title: Name
+        timezone:
+          type: string
+          title: Timezone
+      additionalProperties: false
+      type: object
+      required:
+      - theatre_id
+      - name
+      - timezone
+      title: CatalogTheatre
+    CreateMeetupRequest:
+      properties:
+        plan_id:
+          type: string
+          format: uuid
+          title: Plan Id
+        movie_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Movie Id
+        theatre_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Theatre Id
+        starts_at:
+          type: string
+          title: Starts At
+        capacity:
+          type: integer
+          maximum: 10.0
+          minimum: 1.0
+          title: Capacity
+        confirm_similar:
+          type: boolean
+          title: Confirm Similar
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - plan_id
+      - movie_id
+      - theatre_id
+      - starts_at
+      - capacity
+      title: CreateMeetupRequest
     ErrorEnvelope:
       properties:
         code:
@@ -1148,6 +1330,33 @@ components:
       - available_seats
       - updated_at
       title: ResizeCapacityResponse
+    SimilarMeetupErrorEnvelope:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+        retry_supported:
+          type: boolean
+          title: Retry Supported
+          default: false
+        appeal_supported:
+          type: boolean
+          title: Appeal Supported
+          default: false
+        plan_id:
+          type: string
+          title: Plan Id
+      additionalProperties: false
+      type: object
+      required:
+      - code
+      - message
+      - plan_id
+      title: SimilarMeetupErrorEnvelope
+      description: '409 similar_meetup_exists: names the organizer''s own existing meetup.'
   securitySchemes:
     BearerAuth:
       type: http

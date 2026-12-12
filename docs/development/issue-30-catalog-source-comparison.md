@@ -43,6 +43,14 @@ Why two lists: the organizer types the time and the app never claims a theatre i
 
 Hide old entries with `active = false`; **never delete**, because existing meetups take their names from these rows. Rows in the older `catalog_meetups` table are copied over and that table is left unused. The migration stops if one id there has two different names.
 
+## Rollout order
+
+1. Check old `catalog_meetups` rows: one id with two names stops migration 0008, and an id with tabs or
+   other whitespace at the ends would be refused by the create route.
+2. Apply migration 0008.
+3. Deploy the new code. Deploying it first shows "Unavailable" for movie and theatre names.
+4. Load the catalog.
+
 ## Showtime honesty
 
 Every meetup screen says the organizer entered the time. No "confirmed showtime", no ticket language (B01-5).

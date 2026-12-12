@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 from day_backend.application.auth_ports import FailClosedOtpProvider, OtpUnavailableError
+from day_backend.application.creation import MeetupCreationService
+from day_backend import production
 from day_backend.adapters.auth_providers import MetaWhatsAppCloudOtpProvider
 from day_backend.production import (
     ConfigurationError,
@@ -348,3 +350,16 @@ def test_importing_production_does_not_load_dev_server() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_factory_wires_the_create_meetup_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    wired: dict[str, object] = {}
+    real = production.create_slice_app
+
+    def _capture(**kwargs: object):
+        wired.update(kwargs)
+        return real(**kwargs)
+
+    monkeypatch.setattr(production, "create_slice_app", _capture)
+    create_production_app(load_settings(BASE_ENV), catalog=_ReviewedCatalog(), connect=_no_connect)
+    assert isinstance(wired.get("creation_service"), MeetupCreationService)

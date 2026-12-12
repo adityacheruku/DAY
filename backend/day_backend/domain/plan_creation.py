@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime, tzinfo
 import re
 
-_RFC3339 = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})")
+_RFC3339 = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]([01]\d|2[0-3]):[0-5]\d)"  # fromisoformat would accept +04:90
+)
 
 
 def parse_starts_at(value: object) -> datetime | None:

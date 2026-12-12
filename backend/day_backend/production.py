@@ -33,6 +33,7 @@ from day_backend.application.auth_services import (
     AuthService,
     nonce_policy_overrides_from_env,
 )
+from day_backend.application.creation import MeetupCreationService
 from day_backend.application.services import MeetupParticipationService
 from day_backend.transport.app import create_slice_app
 from day_backend.transport.fixtures import FixtureCatalog
@@ -250,9 +251,10 @@ def create_production_app(
         otp_hmac_keys=otp_keys,
         active_otp_key_version=1,
     )
-    meetup_service = MeetupParticipationService(PostgresMeetupUnitOfWork(connect))
+    meetup_uow = PostgresMeetupUnitOfWork(connect)
     return create_slice_app(
-        service=meetup_service,
+        service=MeetupParticipationService(meetup_uow),
+        creation_service=MeetupCreationService(meetup_uow),
         auth_service=auth_service,
         include_auth_routes=True,
         catalog=_ProductionCatalog(catalog),  # type: ignore[arg-type]

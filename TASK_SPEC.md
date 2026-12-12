@@ -389,6 +389,18 @@ Remaining limits: in-memory prototype resets on recreation/process loss; no dura
 
 ---
 
+# Active execution contract — issue #27 create meetup, PR 3 of 3 (2026-12-12)
+
+- **Authority:** the user asked for PR 3, tests first. Stacked on PR #73, which was not merged. No merge or deployment.
+- **Scope:** `POST /slice/v1/organizer/meetups` and `GET /slice/v1/catalog`, catalog read, production wiring, slice OpenAPI. `docs/api/openapi.yaml` untouched.
+- **Addition to the contract's error shape:** `similar_meetup_exists` returns `ErrorEnvelope` plus `plan_id`; no other error changes.
+- **Evidence:** RED (56 route tests failed before the routes existed), then GREEN: backend 867 passed; foundation 21 passed, 1 known CRLF failure; PostgreSQL 17.12 (tag image, Windows Docker harness copy) 66 passed, 1 known Windows-only failure.
+- **Review:** independent read-only review found no blocking bug. Its untested-production-wiring finding is closed (test fails without the wiring); that test was not re-reviewed.
+- **Known limits:** very deeply nested or non-UTF-8 bodies get FastAPI's 400 rather than `ErrorEnvelope` (unchanged behaviour); a catalog row added under 30s ago can show as "Unavailable" in meetup names; `dev_slice_server.py` does not serve the two new routes.
+- **External review (12 Dec):** fixed `+04:90` offsets being accepted (test failed first), the client retry rule (keep the saved request on 401/403), the status list and the rollout order. Not changed: the warning stays client-side; the 201 body stays a fresh read.
+
+---
+
 # Active execution contract — issue #30 catalog CSV import (2026-12-12)
 
 - **Authority:** the user asked for the import script after #27 PR 3. Stacked on PR #73. No database was changed.

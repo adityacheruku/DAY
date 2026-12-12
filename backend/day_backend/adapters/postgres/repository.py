@@ -394,6 +394,16 @@ class _PostgresMeetupReadTransaction(MeetupReadTransaction):
     def __init__(self, conn: PgConnection) -> None:
         self._conn = conn
 
+    def list_active_catalog(self):
+        """Create-meetup choices (issue #27): active rows only, sorted by name."""
+        movies = self._conn.execute(
+            "SELECT movie_id, title FROM catalog_movies WHERE active ORDER BY title, movie_id"
+        ).fetchall()
+        theatres = self._conn.execute(
+            "SELECT theatre_id, name, timezone FROM catalog_theatres WHERE active ORDER BY name, theatre_id"
+        ).fetchall()
+        return tuple(tuple(row) for row in movies), tuple(tuple(row) for row in theatres)
+
     def get_plan(self, plan_id: str) -> StoredPlan | None:
         row = self._conn.execute(
             f"SELECT {_PLAN_COLUMNS} FROM plans WHERE id = %s",
