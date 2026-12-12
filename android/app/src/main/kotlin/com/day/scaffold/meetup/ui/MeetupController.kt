@@ -33,6 +33,8 @@ data class MeetupUiState(
     val profileName: String = "",
     val profileAge: Int? = null,
     val profileAccountId: String? = null,
+    // The server refused an action until name, date of birth and 18+ are saved.
+    val profileRequired: Boolean = false,
 ) {
     val activeMeetup: MeetupSummary?
         get() = activeMeetupId?.let { id -> meetups.firstOrNull { it.planId == id } }
@@ -153,6 +155,10 @@ class MeetupController(
         }
     }
 
+    fun profileRequestHandled() {
+        _uiState.update { it.copy(profileRequired = false) }
+    }
+
     fun navigateBack(): Boolean {
         val current = _uiState.value
         return when {
@@ -191,7 +197,9 @@ class MeetupController(
                 )
                 is MeetupResult.Failure -> {
                     applyDetailOrMutationFailure(epoch, seq, planId, res.error, clearSubmitting = true)
-                    if (res.error is MeetupFailure.Conflict || res.error is MeetupFailure.Stale) {
+                    if (!isProfileIncomplete(res.error) &&
+                        (res.error is MeetupFailure.Conflict || res.error is MeetupFailure.Stale)
+                    ) {
                         refreshSilentlyIfCurrent(planId, epoch, seq)
                     }
                 }
@@ -342,6 +350,7 @@ class MeetupController(
                             applyAuthFailure(epoch, seq, err, clearLoading = false, clearSubmitting = true)
                         }
                         else -> {
+                            if (isProfileIncomplete(err)) requireProfile(epoch)
                             updateOnUnresolvedWithdrawalFailure(
                                 epoch = epoch,
                                 seq = seq,
@@ -350,7 +359,7 @@ class MeetupController(
                                     is MeetupFailure.Offline -> err.message
                                     is MeetupFailure.CommitUncertain -> err.message
                                     is MeetupFailure.Contention -> err.message
-                                    else -> "Could not confirm status yet."
+                                    else -> if (isProfileIncomplete(err)) null else "Could not confirm status yet."
                                 },
                             )
                         }
@@ -560,6 +569,7 @@ class MeetupController(
             }
             _uiState.update { prev ->
                 val base = if (clearSubmitting) prev.copy(isSubmittingAction = false) else prev
+                if (isProfileIncomplete(failure)) return@update base.copy(profileRequired = true)
                 when (failure) {
                     is MeetupFailure.Offline -> base.copy(actionBanner = failure.message)
                     is MeetupFailure.Conflict -> base.copy(
@@ -582,6 +592,15 @@ class MeetupController(
                     is MeetupFailure.AuthBlocked -> base
                 }
             }
+        }
+    }
+
+    private fun isProfileIncomplete(failure: MeetupFailure): Boolean =
+        failure is MeetupFailure.Conflict && failure.code == "profile_incomplete"
+
+    private fun requireProfile(epoch: Long) {
+        synchronized(orderLock) {
+            if (epoch == accountEpoch) _uiState.update { it.copy(profileRequired = true) }
         }
     }
 

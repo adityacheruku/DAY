@@ -1,5 +1,6 @@
 package com.day.scaffold.auth.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,13 +28,21 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -52,6 +61,9 @@ import com.day.scaffold.auth.domain.AuthStage
 import com.day.scaffold.auth.domain.BackupMethod
 import com.day.scaffold.meetup.ui.DayPalette
 import com.day.scaffold.meetup.ui.DayTypography
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 @Composable
 fun AuthScreenHost(
@@ -96,10 +108,23 @@ fun AuthScreenHost(
                 )
                 AuthStage.WELCOME -> WelcomeAuthScreen(
                     state = state,
+                    onGoogleSignIn = controller::signInWithGoogle,
                     onCreateAccount = controller::startCreateAccount,
                     onSignIn = controller::startSignIn,
                     onRecoverAccount = controller::startAccountRecovery,
                 )
+                AuthStage.PROFILE -> {
+                    BackHandler(onBack = controller::skipProfile)
+                    DOBDeclarationScreen(
+                        state = state,
+                        onDisplayNameChange = controller::updateDisplayName,
+                        onDobChange = controller::updateDobInput,
+                        onDeclarationChange = controller::updateAdultDeclaration,
+                        onContinue = controller::submitProfile,
+                        onBack = controller::skipProfile,
+                        backLabel = "Skip for now",
+                    )
+                }
                 AuthStage.DOB_DECLARATION -> DOBDeclarationScreen(
                     state = state,
                     onDisplayNameChange = controller::updateDisplayName,
@@ -211,6 +236,7 @@ private fun AuthScaffold(
     infoBanner: String? = null,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    backLabel: String = "Back",
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Scaffold(
@@ -232,7 +258,7 @@ private fun AuthScaffold(
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(
-                        text = "Back",
+                        text = backLabel,
                         style = DayTypography.Secondary.copy(
                             color = DayPalette.NavSelectedBlue,
                             fontWeight = FontWeight.SemiBold,
@@ -353,6 +379,7 @@ private fun UnconfiguredAuthScreen(message: String, modifier: Modifier = Modifie
 @Composable
 private fun WelcomeAuthScreen(
     state: AuthUiState,
+    onGoogleSignIn: () -> Unit,
     onCreateAccount: () -> Unit,
     onSignIn: () -> Unit,
     onRecoverAccount: () -> Unit,
@@ -365,6 +392,10 @@ private fun WelcomeAuthScreen(
         infoBanner = state.infoBanner,
         modifier = modifier,
     ) {
+        if (!state.googleSigninDisabled) {
+            PrimaryAuthButton(text = "Continue with Google", onClick = onGoogleSignIn, isBusy = state.isBusy)
+            return@AuthScaffold
+        }
         PrimaryAuthButton(text = "Create account", onClick = onCreateAccount, isBusy = state.isBusy)
         Spacer(modifier = Modifier.height(12.dp))
         SecondaryAuthButton(text = "Sign in", onClick = onSignIn, enabled = !state.isBusy)
@@ -386,6 +417,42 @@ private fun WelcomeAuthScreen(
     }
 }
 
+/** Calendar picker; the value stays an ISO YYYY-MM-DD string. The server still decides age. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateOfBirthField(value: String, onChange: (String) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    SecondaryAuthButton(
+        text = if (value.isBlank()) "Choose date of birth" else "Date of birth: $value",
+        onClick = { open = true },
+    )
+    if (!open) return
+
+    fun utcMillis(date: LocalDate) = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val selected = runCatching { utcMillis(LocalDate.parse(value)) }.getOrNull()
+    val picker = rememberDatePickerState(
+        initialSelectedDateMillis = selected,
+        initialDisplayedMonthMillis = selected ?: utcMillis(LocalDate.of(2000, 1, 1)),
+        yearRange = 1900..LocalDate.now().year,
+    )
+    DatePickerDialog(
+        onDismissRequest = { open = false },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    picker.selectedDateMillis?.let {
+                        onChange(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString())
+                    }
+                    open = false
+                },
+            ) { Text("OK") }
+        },
+        dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+    ) {
+        DatePicker(state = picker)
+    }
+}
+
 @Composable
 private fun DOBDeclarationScreen(
     state: AuthUiState,
@@ -395,6 +462,7 @@ private fun DOBDeclarationScreen(
     onContinue: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    backLabel: String = "Back",
 ) {
     AuthScaffold(
         title = "About you",
@@ -402,6 +470,7 @@ private fun DOBDeclarationScreen(
         errorMessage = state.errorMessage,
         onBack = onBack,
         modifier = modifier,
+        backLabel = backLabel,
     ) {
         OutlinedTextField(
             value = state.displayNameInput,
@@ -411,15 +480,7 @@ private fun DOBDeclarationScreen(
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(modifier = Modifier.height(14.dp))
-        OutlinedTextField(
-            value = state.dobInput,
-            onValueChange = onDobChange,
-            label = { Text("Date of birth (YYYY-MM-DD)") },
-            placeholder = { Text("1998-05-14") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        DateOfBirthField(value = state.dobInput, onChange = onDobChange)
         Spacer(modifier = Modifier.height(14.dp))
         Box(
             modifier = Modifier

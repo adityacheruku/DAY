@@ -409,3 +409,16 @@ Remaining limits: in-memory prototype resets on recreation/process loss; no dura
 - **Evidence:** RED (module missing; then 3 failures for review findings), GREEN: backend 837 passed; foundation 20 passed, 1 known CRLF failure; PostgreSQL 17.12 (tag image, Windows Docker harness copy) 66 passed, 1 known Windows-only failure.
 - **Review:** independent read-only review found no blocking bug. Fixed: Excel `TRUE`/`FALSE`, the missing stop-on-error `psql` command, the stale-output warning; the fixes were not re-reviewed. The rollback integration test runs the script as one query, so it does not itself prove `BEGIN`/`COMMIT`; the reviewer checked that with `psql`.
 - **External review (12 Dec):** `--out` must be `.sql` (it could overwrite an input CSV); silent renames now need `--allow-changes`. Tests failed first.
+
+---
+
+# Active execution contract — issue #69 Android Google-first sign-in (2026-12-12)
+
+- **Authority:** issue #69, following #61 (D-046).
+- **Scope:** `android/` only. No backend, contract or `docs/api/openapi.yaml` change.
+- **Success checks:** sign-in stores a session; a `profile_incomplete` user browses and Join opens the profile screen; Join works after saving; each rejection message shows; `phone_unverified` shows the banner and no phone screen; existing Android tests pass.
+- **Choice made by Claude:** name and `verification_state` are read from `/auth/v1/account/status` (same values as `/slice/v1/me/access`, one call fewer). The app shows the phone-first start only when the server answers `google_signin_disabled`.
+- **Evidence:** RED (new tests did not compile: the features were missing), then GREEN: `assembleDebug`, `lintDebug` (warnings only), `testDebugUnitTest` 31 passed.
+- **Review:** independent read-only review found no serious or privacy bug. Fixed with tests first: late Join refusal overriding another screen, failed status read after saving, name over 100 characters, untested profile request body. Fixed without a test: Retry also rereads the status after a phone block. The fixes were not re-reviewed.
+- **Not tried:** real Google sign-in (#34), Compose screens on a device.
+- **Open for #66:** the server also refuses browsing for `phone_unverified`, so the banner shows over an empty list.

@@ -27,7 +27,7 @@ class CredentialManagerGoogleSignInProvider(
         val clientId = serverClientId?.trim().orEmpty()
         if (clientId.isEmpty()) {
             return GoogleSignInResult.Unavailable(
-                "Google Sign-In is not configured for this build. Use recovery codes instead.",
+                "Google Sign-In is not configured for this build.",
             )
         }
         if (nonce.isBlank()) {

@@ -49,7 +49,8 @@ class HttpAuthRepository(
             AccountStatus(
                 accountId = requireString(body, "account_id"),
                 sessionId = optionalString(body, "session_id"),
-                displayName = requireString(body, "display_name"),
+                // Null until a Google-first account completes its profile.
+                displayName = optionalString(body, "display_name").orEmpty(),
                 declaredAge = optionalInt(body, "declared_age"),
                 mobileVerified = requireBool(body, "mobile_verified"),
                 backupEstablished = requireBool(body, "backup_established"),
@@ -61,6 +62,56 @@ class HttpAuthRepository(
                 latestDobCorrection = dobSummary,
             )
         }
+
+    override suspend fun issueGoogleSigninNonce(): AuthResult<String> =
+        execute("POST", "/auth/v1/signin/google/nonce", requireToken = false, payload = emptyMap()) { body ->
+            requireString(body, "nonce")
+        }
+
+    override suspend fun signInWithGoogle(idToken: String, nonce: String): AuthResult<Boolean> {
+        var requestSession: StoredAuthSession? = null
+        var pending: StoredAuthSession? = null
+        val res = execute(
+            "POST",
+            "/auth/v1/signin/google",
+            requireToken = false,
+            payload = mapOf("id_token" to idToken, "nonce" to nonce),
+            onSession = { requestSession = it },
+        ) { body ->
+            pending = StoredAuthSession(
+                baseUrl = checkNotNull(requestSession).baseUrl,
+                sessionToken = requireString(body, "session_token"),
+                accountId = requireString(body, "account_id"),
+                sessionId = requireString(body, "session_id"),
+            )
+            requireString(body, "next_step") == "profile"
+        }
+        if (res is AuthResult.Success && !sessionStore.saveSession(checkNotNull(pending))) {
+            return AuthResult.Failure(
+                AuthFailure.LocalStorageFailure(
+                    "Signed in on server, but encrypted storage failed to save your session. Tap Retry saving session.",
+                    serverCommitted = true,
+                    pendingSession = pending,
+                )
+            )
+        }
+        return res
+    }
+
+    override suspend fun completeProfile(
+        displayName: String,
+        declaredDobIso: String,
+        adultDeclarationAccepted: Boolean,
+    ): AuthResult<Unit> = execute(
+        "POST",
+        "/auth/v1/profile/complete",
+        requireToken = true,
+        payload = mapOf(
+            "display_name" to displayName,
+            "declared_dob" to declaredDobIso,
+            "adult_declaration_accepted" to adultDeclarationAccepted,
+        ),
+    ) { Unit }
 
     override suspend fun startOnboarding(
         displayName: String,
