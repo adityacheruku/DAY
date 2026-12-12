@@ -22,6 +22,7 @@ import com.day.scaffold.auth.data.SavedStatePendingSessionRetention
 import com.day.scaffold.auth.domain.AuthStage
 import com.day.scaffold.auth.ui.AuthController
 import com.day.scaffold.auth.ui.AuthScreenHost
+import com.day.scaffold.auth.ui.phoneSafetyBanner
 import com.day.scaffold.meetup.data.HttpMeetupRepository
 import com.day.scaffold.meetup.data.SharedPrefsUnresolvedWithdrawalStore
 import com.day.scaffold.meetup.data.TransportSessionConfig
@@ -111,11 +112,19 @@ class MainActivity : ComponentActivity() {
                     )
                     vm.meetupController.loadMeetups()
                 } else if (authState.stage != AuthStage.AUTHENTICATED_MEETUPS &&
+                    authState.stage != AuthStage.PROFILE &&
                     authState.stage != AuthStage.DOB_CORRECTION &&
                     authState.stage != AuthStage.SESSION_MANAGEMENT &&
                     authState.stage != AuthStage.SIGNING_OUT
                 ) {
                     vm.meetupController.resetForSignedOutAccount()
+                }
+            }
+
+            LaunchedEffect(meetupState.profileRequired) {
+                if (meetupState.profileRequired) {
+                    vm.meetupController.profileRequestHandled()
+                    vm.authController.openProfile()
                 }
             }
 
@@ -151,9 +160,16 @@ class MainActivity : ComponentActivity() {
                                 vm.meetupController.resetForSignedOutAccount()
                                 vm.authController.refreshAccountStatus()
                             },
-                            onOpenDobCorrection = vm.authController::openDobCorrection,
+                            // Nothing to correct until a date of birth has been saved.
+                            onOpenDobCorrection = if (account.verificationState == "profile_incomplete") {
+                                null
+                            } else {
+                                vm.authController::openDobCorrection
+                            },
                             onOpenSessionManagement = vm.authController::openSessionManagement,
                             onSignOut = vm.authController::logout,
+                            safetyBanner = phoneSafetyBanner(account.verificationState),
+                            onPhoneUnverifiedSession = vm.authController::refreshAccountStatus,
                         )
                     }
                 } else {

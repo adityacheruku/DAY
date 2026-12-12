@@ -18,6 +18,7 @@ import com.day.scaffold.auth.domain.SessionStore
 import com.day.scaffold.auth.domain.StoredAuthSession
 import com.day.scaffold.auth.ui.AuthController
 import com.day.scaffold.auth.ui.AuthUiState
+import com.day.scaffold.auth.ui.phoneSafetyBanner
 import com.day.scaffold.meetup.data.HttpMeetupRepository
 import com.day.scaffold.meetup.data.SimpleJsonParser
 import com.day.scaffold.meetup.data.TransportSessionConfig
@@ -677,6 +678,321 @@ class AuthControllerTest {
             assertEquals(AccessGateReason.AGE_RESTRICTED, meetupCtrl.uiState.value.accessBlocked?.reason)
         } finally {
             scope.cancel()
+        }
+    }
+
+    // --- Issue #69: Google-first sign-in and deferred profile (fake server) ---
+
+    private class GoogleFirstServer {
+        @Volatile var phoneVerificationOn = false
+        @Volatile var profileName: String? = null
+        @Volatile var profileRejection: Pair<String, String>? = null
+        @Volatile var joined = false
+        @Volatile var signinBody: Map<String, Any?> = emptyMap()
+        @Volatile var profileBody: Map<String, Any?> = emptyMap()
+        @Volatile var statusDown = false
+
+        private val state: String
+            get() = when {
+                phoneVerificationOn -> "phone_unverified"
+                profileName == null -> "profile_incomplete"
+                else -> "eligible"
+            }
+
+        private fun meetup(): String {
+            val request = if (joined) {
+                ""","my_request":{"request_id":"r-1","plan_id":"m-1","status":"pending","created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:00:00Z"}"""
+            } else ""
+            return """{"plan_id":"m-1","title":"Film","venue":"Indiranagar","starts_at":"2026-12-20T09:00:00Z","theatre_timezone":"Asia/Kolkata","capacity":4,"approved_count":0,"available_seats":4,"derived_status":"upcoming","organizer_name":"Host","organizer_age":30,"version":1$request}"""
+        }
+
+        fun respond(method: String, path: String, body: Map<String, Any?>): Pair<Int, String> = when {
+            path == "/auth/v1/signin/google/nonce" ->
+                if (phoneVerificationOn) 403 to """{"code":"google_signin_disabled","message":"Google sign-in is not available in this environment."}"""
+                else 200 to """{"nonce":"g-nonce","expires_in_seconds":300}"""
+            path == "/auth/v1/signin/google" -> {
+                signinBody = body
+                val next = if (profileName == null) "profile" else "meetups"
+                200 to """{"account_id":"acc-g","session_token":"gs.sec","session_id":"gs","new_account":true,"next_step":"$next"}"""
+            }
+            path == "/auth/v1/account/status" && statusDown ->
+                503 to """{"code":"persistence_unavailable","message":"The service is temporarily unavailable."}"""
+            path == "/auth/v1/account/status" -> {
+                val name = profileName?.let { "\"$it\"" } ?: "null"
+                val age = if (profileName == null) "null" else "27"
+                200 to """{"account_id":"acc-g","session_id":"gs","display_name":$name,"declared_age":$age,"mobile_verified":false,"backup_established":true,"backup_method":"google","backup_verified":true,"session_scope":"full","verification_state":"$state","access_eligible":${state == "eligible"}}"""
+            }
+            path == "/auth/v1/profile/complete" -> {
+                profileBody = body
+                val rejection = profileRejection
+                if (rejection != null) {
+                    400 to """{"code":"${rejection.first}","message":"${rejection.second}"}"""
+                } else if (profileName != null) {
+                    409 to """{"code":"profile_already_complete","message":"Your profile is already complete."}"""
+                } else {
+                    profileName = body["display_name"] as String
+                    200 to """{"calculated_age":27}"""
+                }
+            }
+            path.startsWith("/slice/") && phoneVerificationOn ->
+                403 to """{"code":"mobile_verification_required","message":"Complete mobile verification before accessing meetups."}"""
+            path == "/slice/v1/meetups" -> 200 to """{"meetups":[${meetup()}]}"""
+            path == "/slice/v1/meetups/m-1" -> 200 to """{"meetup":${meetup()}}"""
+            state != "eligible" && path.startsWith("/slice/") ->
+                403 to """{"code":"profile_incomplete","message":"Add your name, date of birth and 18+ confirmation to join or create meetups."}"""
+            path == "/slice/v1/meetups/m-1/interest" -> {
+                joined = true
+                200 to """{"outcome":"applied","request":{"request_id":"r-1","plan_id":"m-1","status":"pending","created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:00:00Z"},"plan_version":1,"approved_count":0,"available_seats":4}"""
+            }
+            else -> 404 to """{"code":"not_found","message":"Not found"}"""
+        }
+    }
+
+    private val fakeGoogle = object : GoogleSignInProvider {
+        override suspend fun acquireIdToken(nonce: String) = GoogleSignInResult.Token("id-token:$nonce")
+    }
+
+    private fun googleFirst(
+        server: GoogleFirstServer,
+        token: String = "",
+        block: (AuthController, InMemorySessionStore, CoroutineScope) -> Unit,
+    ) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            responder = server::respond
+            val store = InMemorySessionStore(StoredAuthSession("http://127.0.0.1:$port", token))
+            val ctrl = AuthController(HttpAuthRepository(store), store, scope, fakeGoogle)
+            ctrl.bootstrap()
+            block(ctrl, store, scope)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private fun meetupsFor(store: InMemorySessionStore, scope: CoroutineScope) = MeetupController(
+        repository = HttpMeetupRepository({
+            store.currentSession()?.let { TransportSessionConfig(it.baseUrl, it.sessionToken) }
+        }),
+        scope = scope,
+    )
+
+    private fun awaitMeetup(ctrl: MeetupController, predicate: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 3000
+        while (System.currentTimeMillis() < deadline) {
+            if (predicate()) return
+            Thread.sleep(15)
+        }
+        throw AssertionError("Timed out; latest=${ctrl.uiState.value}")
+    }
+
+    private fun fillProfile(ctrl: AuthController, name: String = "Riya", dob: String = "1999-01-10", tick: Boolean = true) {
+        ctrl.updateDisplayName(name)
+        ctrl.updateDobInput(dob)
+        ctrl.updateAdultDeclaration(tick)
+        ctrl.submitProfile()
+    }
+
+    @Test
+    fun `google sign-in stores a session and offers a skippable profile screen`() {
+        val server = GoogleFirstServer()
+        googleFirst(server) { ctrl, store, _ ->
+            assertEquals(AuthStage.WELCOME, ctrl.uiState.value.stage)
+            ctrl.signInWithGoogle()
+            awaitAuth(ctrl) { it.stage == AuthStage.PROFILE && !it.isBusy }
+            assertEquals("gs.sec", store.currentSession()?.sessionToken)
+            assertEquals("acc-g", store.currentSession()?.accountId)
+            assertEquals("id-token:g-nonce", server.signinBody["id_token"])
+            assertEquals("g-nonce", server.signinBody["nonce"])
+
+            ctrl.skipProfile()
+            assertEquals(AuthStage.AUTHENTICATED_MEETUPS, ctrl.uiState.value.stage)
+        }
+    }
+
+    @Test
+    fun `relaunch with an incomplete profile browses without any phone screen`() {
+        googleFirst(GoogleFirstServer(), token = "gs.sec") { ctrl, store, scope ->
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
+            val meetups = meetupsFor(store, scope)
+            meetups.loadMeetups()
+            awaitMeetup(meetups) { meetups.uiState.value.meetups.size == 1 }
+
+            // Account settings round trip must not drop a browse-only user back to the welcome screen.
+            ctrl.openSessionManagement()
+            ctrl.returnToMeetups()
+            assertEquals(AuthStage.AUTHENTICATED_MEETUPS, ctrl.uiState.value.stage)
+        }
+    }
+
+    @Test
+    fun `join with an incomplete profile opens the profile screen and works after saving`() {
+        val server = GoogleFirstServer()
+        googleFirst(server, token = "gs.sec") { ctrl, store, scope ->
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
+            val meetups = meetupsFor(store, scope)
+            meetups.loadMeetups()
+            awaitMeetup(meetups) { meetups.uiState.value.meetups.size == 1 }
+
+            meetups.expressInterest("m-1")
+            awaitMeetup(meetups) { meetups.uiState.value.profileRequired }
+            assertFalse(meetups.uiState.value.isSubmittingAction)
+            assertNull(meetups.uiState.value.accessBlocked)
+            assertNull(meetups.uiState.value.actionBanner)
+            meetups.profileRequestHandled()
+            assertFalse(meetups.uiState.value.profileRequired)
+
+            ctrl.openProfile()
+            assertEquals(AuthStage.PROFILE, ctrl.uiState.value.stage)
+            fillProfile(ctrl)
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS && !it.isBusy }
+            assertEquals("Riya", ctrl.uiState.value.accountStatus?.displayName)
+            assertEquals("", ctrl.uiState.value.dobInput)
+            assertEquals(
+                mapOf("display_name" to "Riya", "declared_dob" to "1999-01-10", "adult_declaration_accepted" to true),
+                server.profileBody,
+            )
+
+            meetups.expressInterest("m-1")
+            awaitMeetup(meetups) { meetups.uiState.value.meetups.first().status == ParticipationStatus.PENDING }
+        }
+    }
+
+    @Test
+    fun `my-request refusing an incomplete profile asks for the profile and keeps the withdrawal guard`() {
+        val server = GoogleFirstServer()
+        server.joined = true
+        googleFirst(server, token = "gs.sec") { ctrl, store, scope ->
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
+            val guards = InMemoryUnresolvedWithdrawalStore()
+            guards.markUnresolved(unresolvedWithdrawalKey("m-1", "r-1", null))
+            val meetups = MeetupController(
+                repository = HttpMeetupRepository({ TransportSessionConfig("http://127.0.0.1:$port", "gs.sec") }),
+                scope = scope,
+                unresolvedStore = guards,
+            )
+            meetups.loadMeetups()
+            awaitMeetup(meetups) { meetups.uiState.value.meetups.size == 1 }
+            meetups.checkLatestStatus("m-1")
+            awaitMeetup(meetups) { meetups.uiState.value.profileRequired }
+            assertFalse(meetups.uiState.value.isSubmittingAction)
+            assertTrue(meetups.uiState.value.meetups.first().hasUnresolvedWithdrawal)
+            assertEquals(1, guards.unresolvedKeys().size)
+        }
+    }
+
+    @Test
+    fun `each profile rejection shows the server message and saves nothing`() {
+        val server = GoogleFirstServer()
+        googleFirst(server, token = "gs.sec") { ctrl, _, _ ->
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
+            ctrl.openProfile()
+
+            fillProfile(ctrl, name = "   ")
+            assertEquals("Display name must be 1 to 100 characters.", ctrl.uiState.value.errorMessage)
+
+            val rejections = listOf(
+                "underage" to "You must be 18 or older to create a Day account.",
+                "future_dob" to "Date of birth cannot be in the future.",
+                "adult_declaration_required" to "You must confirm that you are 18 or older.",
+                "invalid_display_name" to "Display name must be 1 to 100 characters.",
+            )
+            fillProfile(ctrl, name = "a".repeat(101))
+            assertEquals("Display name must be 1 to 100 characters.", ctrl.uiState.value.errorMessage)
+
+            for (rejection in rejections) {
+                server.profileRejection = rejection
+                fillProfile(ctrl, tick = rejection.first != "adult_declaration_required")
+                awaitAuth(ctrl) { !it.isBusy && it.errorMessage == rejection.second }
+                assertEquals(AuthStage.PROFILE, ctrl.uiState.value.stage)
+                assertEquals(rejection.first != "adult_declaration_required", server.profileBody["adult_declaration_accepted"])
+            }
+            assertNull(server.profileName)
+        }
+    }
+
+    @Test
+    fun `retrying a profile save that already landed carries on to meetups`() {
+        val server = GoogleFirstServer()
+        googleFirst(server, token = "gs.sec") { ctrl, _, _ ->
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
+            ctrl.openProfile()
+            server.profileName = "Riya" // first save committed but its response was lost
+            fillProfile(ctrl)
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS && !it.isBusy }
+            assertNull(ctrl.uiState.value.errorMessage)
+        }
+    }
+
+    @Test
+    fun `a failed status read after saving keeps the form so Continue can retry`() {
+        val server = GoogleFirstServer()
+        googleFirst(server, token = "gs.sec") { ctrl, _, _ ->
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
+            ctrl.openProfile()
+            server.statusDown = true
+            fillProfile(ctrl)
+            awaitAuth(ctrl) { !it.isBusy && it.errorMessage != null }
+            assertEquals("1999-01-10", ctrl.uiState.value.dobInput)
+
+            server.statusDown = false
+            ctrl.submitProfile()
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS && !it.isBusy }
+            assertEquals("", ctrl.uiState.value.dobInput)
+        }
+    }
+
+    @Test
+    fun `a late join refusal does not pull the user off another screen`() {
+        googleFirst(GoogleFirstServer(), token = "gs.sec") { ctrl, _, _ ->
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
+            ctrl.openSessionManagement()
+            ctrl.openProfile()
+            assertEquals(AuthStage.SESSION_MANAGEMENT, ctrl.uiState.value.stage)
+        }
+    }
+
+    @Test
+    fun `phone_unverified shows the safety banner and no phone screen`() {
+        val server = GoogleFirstServer()
+        server.profileName = "Riya"
+        server.phoneVerificationOn = true
+        googleFirst(server, token = "gs.sec") { ctrl, store, scope ->
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
+            assertEquals(
+                "New safety step: verify your phone to keep joining meetups",
+                phoneSafetyBanner(ctrl.uiState.value.accountStatus?.verificationState),
+            )
+            assertNull(phoneSafetyBanner("eligible"))
+            assertNull(phoneSafetyBanner("profile_incomplete"))
+
+            val meetups = meetupsFor(store, scope)
+            meetups.loadMeetups()
+            awaitMeetup(meetups) { meetups.uiState.value.accessBlocked != null }
+            assertEquals(AccessGateReason.MOBILE_VERIFICATION_REQUIRED, meetups.uiState.value.accessBlocked?.reason)
+        }
+    }
+
+    @Test
+    fun `server with phone verification on falls back to the phone start`() {
+        val server = GoogleFirstServer()
+        server.phoneVerificationOn = true
+        googleFirst(server) { ctrl, store, _ ->
+            assertFalse(ctrl.uiState.value.googleSigninDisabled)
+            ctrl.signInWithGoogle()
+            awaitAuth(ctrl) { it.googleSigninDisabled && !it.isBusy }
+            assertEquals(AuthStage.WELCOME, ctrl.uiState.value.stage)
+            assertEquals("", store.currentSession()?.sessionToken)
+            ctrl.startSignIn()
+            assertEquals(AuthStage.SIGN_IN, ctrl.uiState.value.stage)
+        }
+    }
+
+    @Test
+    fun `an ended session returns to the google welcome screen`() {
+        googleFirst(GoogleFirstServer(), token = "gs.sec") { ctrl, _, _ ->
+            awaitAuth(ctrl) { it.stage == AuthStage.AUTHENTICATED_MEETUPS }
+            ctrl.onSessionUnauthorized()
+            assertEquals(AuthStage.WELCOME, ctrl.uiState.value.stage)
         }
     }
 }

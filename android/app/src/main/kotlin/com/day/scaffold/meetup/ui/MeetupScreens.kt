@@ -89,6 +89,8 @@ fun ConnectedMeetupApp(
     onOpenSessionManagement: (() -> Unit)? = null,
     onSignOut: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    safetyBanner: String? = null,
+    onPhoneUnverifiedSession: (() -> Unit)? = null,
 ) {
     val activeMeetup = uiState.activeMeetup
 
@@ -104,7 +106,10 @@ fun ConnectedMeetupApp(
         }
     }
 
-    val blocked = uiState.accessBlocked
+    // While the safety banner is shown, keep the app (and sign out) reachable.
+    val blocked = uiState.accessBlocked?.takeUnless {
+        safetyBanner != null && it.reason == AccessGateReason.MOBILE_VERIFICATION_REQUIRED
+    }
     if (blocked != null) {
         if (blocked.reason == AccessGateReason.UNAUTHENTICATED && onUnauthenticatedSession != null) {
             androidx.compose.runtime.LaunchedEffect(blocked) {
@@ -114,10 +119,22 @@ fun ConnectedMeetupApp(
             androidx.compose.runtime.LaunchedEffect(blocked) {
                 onAgeRestrictedSession()
             }
+        } else if (blocked.reason == AccessGateReason.MOBILE_VERIFICATION_REQUIRED &&
+            onPhoneUnverifiedSession != null
+        ) {
+            androidx.compose.runtime.LaunchedEffect(blocked) {
+                onPhoneUnverifiedSession()
+            }
         }
         AccessBlockedScreen(
             blocked = blocked,
-            onRetry = onRefresh,
+            onRetry = {
+                // The effect above does not rerun for an equal block, so retry the status read too.
+                if (blocked.reason == AccessGateReason.MOBILE_VERIFICATION_REQUIRED) {
+                    onPhoneUnverifiedSession?.invoke()
+                }
+                onRefresh()
+            },
             modifier = modifier,
         )
         return
@@ -150,6 +167,11 @@ fun ConnectedMeetupApp(
                 .padding(innerPadding)
                 .background(DayPalette.SurfaceWhite),
         ) {
+            if (safetyBanner != null) {
+                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    StatusBanner(message = safetyBanner)
+                }
+            }
             if (activeMeetup != null) {
                 MeetupDetailScreen(
                     meetup = activeMeetup,
@@ -324,7 +346,8 @@ private fun DiscoveryScreen(
                     )
                 }
             }
-            uiState.meetups.isEmpty() -> {
+            // Blocked here means the safety banner above explains why the list is empty.
+            uiState.meetups.isEmpty() && uiState.accessBlocked == null -> {
                 Text(
                     text = "No upcoming meetups available.",
                     style = DayTypography.Body,
@@ -435,8 +458,11 @@ private fun MyActivityScreen(
     }
 }
 
-internal fun profileDisplayName(name: String, age: Int?): String =
-    if (age == null) name else "$name, $age"
+internal fun profileDisplayName(name: String, age: Int?): String = when {
+    name.isBlank() -> "Not added yet"
+    age == null -> name
+    else -> "$name, $age"
+}
 
 @Composable
 private fun ProfileScreen(

@@ -34,6 +34,9 @@ data class AuthUiState(
     val errorMessage: String? = null,
     val infoBanner: String? = null,
 
+    // Set when the server refuses Google sign-in (phone verification on); shows the phone start.
+    val googleSigninDisabled: Boolean = false,
+
     // Onboarding state (no DOB persisted locally)
     val displayNameInput: String = "",
     val dobInput: String = "",
@@ -72,6 +75,31 @@ data class AuthUiState(
     val dobCorrectionReasonInput: String = "",
     val dobCorrectionSubmittedId: String? = null,
 )
+
+/** Text-only notice; the button that opens the phone step arrives with issue #66. */
+fun phoneSafetyBanner(verificationState: String?): String? =
+    if (verificationState == "phone_unverified") {
+        "New safety step: verify your phone to keep joining meetups"
+    } else {
+        null
+    }
+
+private fun stageFor(status: AccountStatus): AuthStage = when {
+    status.sessionScope == "recovery_restricted" -> AuthStage.RESTRICTED_RECOVERY
+    status.sessionScope == "new_device_pending_backup" -> AuthStage.NEW_DEVICE_BACKUP
+    status.verificationState == "age_restricted" -> AuthStage.AGE_RESTRICTED
+    // Browse without a profile; the server refuses join and create until it is saved.
+    status.verificationState == "profile_incomplete" -> AuthStage.AUTHENTICATED_MEETUPS
+    // An account that already has a backup signed up before the phone step existed.
+    status.verificationState == "phone_unverified" && status.backupEstablished ->
+        AuthStage.AUTHENTICATED_MEETUPS
+    status.verificationState == "eligible" && status.accessEligible -> AuthStage.AUTHENTICATED_MEETUPS
+    !status.mobileVerified -> AuthStage.PHONE_ENTRY
+    !status.backupEstablished -> AuthStage.BACKUP_SETUP
+    !status.backupVerified -> AuthStage.NEW_DEVICE_BACKUP
+    status.accessEligible -> AuthStage.AUTHENTICATED_MEETUPS
+    else -> AuthStage.WELCOME
+}
 
 class AuthController(
     private val repository: AuthRepository,
@@ -178,19 +206,9 @@ class AuthController(
     }
 
     private fun applyServerAccountStatus(status: AccountStatus) {
-        val targetStage = when {
-            status.sessionScope == "recovery_restricted" -> AuthStage.RESTRICTED_RECOVERY
-            status.sessionScope == "new_device_pending_backup" -> AuthStage.NEW_DEVICE_BACKUP
-            status.verificationState == "age_restricted" -> AuthStage.AGE_RESTRICTED
-            !status.mobileVerified -> AuthStage.PHONE_ENTRY
-            !status.backupEstablished -> AuthStage.BACKUP_SETUP
-            !status.backupVerified -> AuthStage.NEW_DEVICE_BACKUP
-            status.accessEligible -> AuthStage.AUTHENTICATED_MEETUPS
-            else -> AuthStage.WELCOME
-        }
         _uiState.update {
             it.copy(
-                stage = targetStage,
+                stage = stageFor(status),
                 isBusy = false,
                 errorMessage = null,
                 accountStatus = status,
@@ -209,6 +227,133 @@ class AuthController(
                 hasPendingSessionSave = false,
                 pendingSessionOneTimeWarning = false,
             )
+        }
+    }
+
+    fun signInWithGoogle() {
+        if (_uiState.value.isBusy) return
+        val epoch = advanceEpochAndClearPending()
+        _uiState.update {
+            it.copy(
+                isBusy = true,
+                errorMessage = null,
+                infoBanner = null,
+                hasPendingSessionSave = false,
+                pendingSessionOneTimeWarning = false,
+            )
+        }
+        scope.launch {
+            val nonceRes = repository.issueGoogleSigninNonce()
+            if (epoch != authEpoch) return@launch
+            if (nonceRes is AuthResult.Failure) {
+                val error = nonceRes.error
+                if (error is AuthFailure.Forbidden && error.code == "google_signin_disabled") {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            googleSigninDisabled = true,
+                            infoBanner = "Sign in with your mobile number.",
+                        )
+                    }
+                } else {
+                    handleOperationFailure(error)
+                }
+                return@launch
+            }
+            val nonce = (nonceRes as AuthResult.Success).value
+            val idToken = when (val token = googleSignInProvider.acquireIdToken(nonce)) {
+                is GoogleSignInResult.Token -> token.idToken
+                is GoogleSignInResult.Unavailable -> return@launch showGoogleError(epoch, token.message)
+                is GoogleSignInResult.Failed -> return@launch showGoogleError(epoch, token.message)
+                GoogleSignInResult.Cancelled -> return@launch showGoogleError(epoch, "Google Sign-In was cancelled.")
+            }
+            if (epoch != authEpoch) return@launch
+            val signin = repository.signInWithGoogle(idToken, nonce)
+            if (epoch != authEpoch) return@launch
+            when (signin) {
+                is AuthResult.Failure -> handleOperationFailure(signin.error)
+                is AuthResult.Success -> {
+                    val status = repository.getAccountStatus()
+                    if (epoch != authEpoch) return@launch
+                    when (status) {
+                        is AuthResult.Failure -> handleOperationFailure(status.error)
+                        is AuthResult.Success -> {
+                            applyServerAccountStatus(status.value)
+                            if (signin.value && status.value.verificationState == "profile_incomplete") {
+                                openProfile()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showGoogleError(epoch: Long, message: String) {
+        if (epoch != authEpoch) return
+        _uiState.update { it.copy(isBusy = false, errorMessage = message) }
+    }
+
+    fun openProfile() {
+        // A late Join refusal must not take over sign-out or account settings.
+        if (_uiState.value.stage != AuthStage.AUTHENTICATED_MEETUPS) return
+        _uiState.update { it.copy(stage = AuthStage.PROFILE, errorMessage = null, infoBanner = null) }
+    }
+
+    fun skipProfile() {
+        if (_uiState.value.isBusy) return
+        _uiState.update {
+            it.copy(
+                stage = AuthStage.AUTHENTICATED_MEETUPS,
+                errorMessage = null,
+                dobInput = "",
+                adultDeclarationAccepted = false,
+            )
+        }
+    }
+
+    /** The server decides age, name and declaration rules; its message is shown as is. */
+    fun submitProfile() {
+        val st = _uiState.value
+        if (st.isBusy) return
+        val name = st.displayNameInput.trim()
+        val dob = st.dobInput.trim()
+        // A bad name length and an unreadable date only get a generic request error from the server.
+        val localError = when {
+            name.isEmpty() || name.length > 100 -> "Display name must be 1 to 100 characters."
+            runCatching { java.time.LocalDate.parse(dob) }.isFailure -> "Enter date of birth as YYYY-MM-DD."
+            else -> null
+        }
+        if (localError != null) {
+            _uiState.update { it.copy(errorMessage = localError) }
+            return
+        }
+        val epoch = authEpoch
+        _uiState.update { it.copy(isBusy = true, errorMessage = null) }
+        scope.launch {
+            val res = repository.completeProfile(name, dob, st.adultDeclarationAccepted)
+            if (epoch != authEpoch) return@launch
+            // A retry after a lost response finds the profile already saved.
+            val failure = (res as? AuthResult.Failure)?.error
+                ?.takeUnless { it is AuthFailure.Conflict && it.code == "profile_already_complete" }
+            if (failure is AuthFailure.Unauthorized) {
+                onSessionUnauthorized()
+                return@launch
+            }
+            if (failure != null) {
+                handleOperationFailure(failure)
+                return@launch
+            }
+            // The form is kept until the status read works, so Continue can retry it.
+            val status = repository.getAccountStatus()
+            if (epoch != authEpoch) return@launch
+            when (status) {
+                is AuthResult.Success -> {
+                    _uiState.update { it.copy(dobInput = "", adultDeclarationAccepted = false) }
+                    applyServerAccountStatus(status.value)
+                }
+                is AuthResult.Failure -> handleOperationFailure(status.error)
+            }
         }
     }
 
@@ -871,12 +1016,7 @@ class AuthController(
     }
 
     fun returnToMeetups() {
-        val status = _uiState.value.accountStatus
-        val target = when {
-            status?.verificationState == "age_restricted" -> AuthStage.AGE_RESTRICTED
-            status?.accessEligible == true -> AuthStage.AUTHENTICATED_MEETUPS
-            else -> AuthStage.WELCOME
-        }
+        val target = _uiState.value.accountStatus?.let(::stageFor) ?: AuthStage.WELCOME
         _uiState.update {
             it.copy(
                 stage = target,
@@ -1066,7 +1206,7 @@ class AuthController(
         sessionStore.clearAuthCredentials()
         _uiState.update {
             AuthUiState(
-                stage = AuthStage.SIGN_IN,
+                stage = AuthStage.WELCOME,
                 isBusy = false,
                 errorMessage = "Your session ended. Sign in to continue.",
             )

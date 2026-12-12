@@ -1,5 +1,6 @@
 package com.day.scaffold.auth.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -96,10 +97,23 @@ fun AuthScreenHost(
                 )
                 AuthStage.WELCOME -> WelcomeAuthScreen(
                     state = state,
+                    onGoogleSignIn = controller::signInWithGoogle,
                     onCreateAccount = controller::startCreateAccount,
                     onSignIn = controller::startSignIn,
                     onRecoverAccount = controller::startAccountRecovery,
                 )
+                AuthStage.PROFILE -> {
+                    BackHandler(onBack = controller::skipProfile)
+                    DOBDeclarationScreen(
+                        state = state,
+                        onDisplayNameChange = controller::updateDisplayName,
+                        onDobChange = controller::updateDobInput,
+                        onDeclarationChange = controller::updateAdultDeclaration,
+                        onContinue = controller::submitProfile,
+                        onBack = controller::skipProfile,
+                        backLabel = "Skip for now",
+                    )
+                }
                 AuthStage.DOB_DECLARATION -> DOBDeclarationScreen(
                     state = state,
                     onDisplayNameChange = controller::updateDisplayName,
@@ -211,6 +225,7 @@ private fun AuthScaffold(
     infoBanner: String? = null,
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    backLabel: String = "Back",
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Scaffold(
@@ -232,7 +247,7 @@ private fun AuthScaffold(
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(
-                        text = "Back",
+                        text = backLabel,
                         style = DayTypography.Secondary.copy(
                             color = DayPalette.NavSelectedBlue,
                             fontWeight = FontWeight.SemiBold,
@@ -353,6 +368,7 @@ private fun UnconfiguredAuthScreen(message: String, modifier: Modifier = Modifie
 @Composable
 private fun WelcomeAuthScreen(
     state: AuthUiState,
+    onGoogleSignIn: () -> Unit,
     onCreateAccount: () -> Unit,
     onSignIn: () -> Unit,
     onRecoverAccount: () -> Unit,
@@ -365,6 +381,10 @@ private fun WelcomeAuthScreen(
         infoBanner = state.infoBanner,
         modifier = modifier,
     ) {
+        if (!state.googleSigninDisabled) {
+            PrimaryAuthButton(text = "Continue with Google", onClick = onGoogleSignIn, isBusy = state.isBusy)
+            return@AuthScaffold
+        }
         PrimaryAuthButton(text = "Create account", onClick = onCreateAccount, isBusy = state.isBusy)
         Spacer(modifier = Modifier.height(12.dp))
         SecondaryAuthButton(text = "Sign in", onClick = onSignIn, enabled = !state.isBusy)
@@ -395,6 +415,7 @@ private fun DOBDeclarationScreen(
     onContinue: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    backLabel: String = "Back",
 ) {
     AuthScaffold(
         title = "About you",
@@ -402,6 +423,7 @@ private fun DOBDeclarationScreen(
         errorMessage = state.errorMessage,
         onBack = onBack,
         modifier = modifier,
+        backLabel = backLabel,
     ) {
         OutlinedTextField(
             value = state.displayNameInput,

@@ -6,6 +6,7 @@ enum class AuthStage {
     CHECKING_SESSION,
     UNCONFIGURED,
     WELCOME,
+    PROFILE,
     DOB_DECLARATION,
     PHONE_ENTRY,
     OTP_ENTRY,
@@ -187,12 +188,20 @@ interface GoogleSignInProvider {
 class UnconfiguredGoogleSignInProvider : GoogleSignInProvider {
     override suspend fun acquireIdToken(nonce: String): GoogleSignInResult =
         GoogleSignInResult.Unavailable(
-            "Google Sign-In is not configured for this build. Use recovery codes instead.",
+            "Google Sign-In is not configured for this build.",
         )
 }
 
 interface AuthRepository {
     suspend fun getAccountStatus(): AuthResult<AccountStatus>
+    suspend fun issueGoogleSigninNonce(): AuthResult<String>
+    /** Saves the returned session; success value is true when the profile is still needed. */
+    suspend fun signInWithGoogle(idToken: String, nonce: String): AuthResult<Boolean>
+    suspend fun completeProfile(
+        displayName: String,
+        declaredDobIso: String,
+        adultDeclarationAccepted: Boolean,
+    ): AuthResult<Unit>
     suspend fun startOnboarding(
         displayName: String,
         declaredDobIso: String,
