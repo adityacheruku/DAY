@@ -7,13 +7,19 @@ and frozen ``docs/api/openapi.yaml`` untouched.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path, Security, status
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path, Response, Security, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from day_backend.adapters.auth_providers import TrustedProxyConfig
 from day_backend.application.auth_services import AuthService
+from day_backend.application.creation import (
+    CreateMeetupOutcome,
+    CreateMeetupReason,
+    CreateMeetupResult,
+    MeetupCreationService,
+)
 from day_backend.application.models import (
     MeetupSummaryView,
     MutationOutcome,
@@ -39,6 +45,10 @@ from day_backend.transport.fixtures import DEFAULT_FIXTURE_CATALOG, FixtureActor
 from day_backend.transport.schemas import (
     AccessStatusResponse,
     CancelPlanResponse,
+    CatalogMovie,
+    CatalogResponse,
+    CatalogTheatre,
+    CreateMeetupRequest,
     ErrorEnvelope,
     HealthResponse,
     MeetupDetailResponse,
@@ -51,6 +61,7 @@ from day_backend.transport.schemas import (
     RequestRecordPayload,
     ResizeCapacityRequest,
     ResizeCapacityResponse,
+    SimilarMeetupErrorEnvelope,
 )
 
 
@@ -232,9 +243,58 @@ def _raise_for_mutation_failure(
     )
 
 
+_CREATE_CONFLICTS = {
+    CreateMeetupReason.PLAN_ID_CONFLICT: "This plan_id was already used for a different meetup.",
+    CreateMeetupReason.ORGANIZER_LIMIT_REACHED: "You already have the maximum number of upcoming meetups.",
+    CreateMeetupReason.SIMILAR_MEETUP_EXISTS: "You already have a similar meetup.",
+}
+_CREATE_INVALID = {
+    CreateMeetupReason.INVALID_CAPACITY: "Capacity must be a whole number from 1 to 10.",
+    CreateMeetupReason.INVALID_STARTS_AT: "starts_at must be a real date and time with an offset.",
+    CreateMeetupReason.UNKNOWN_CATALOG_ENTRY: "Choose a movie and theatre from the catalog.",
+    CreateMeetupReason.STARTS_AT_OFFSET_MISMATCH: "starts_at must use the theatre's own time offset.",
+    CreateMeetupReason.STARTS_TOO_SOON: "The start time is too soon.",
+    CreateMeetupReason.STARTS_TOO_FAR: "The start time is too far ahead.",
+}
+
+
+def _service_unavailable() -> HTTPException:
+    """Safe to retry: create-meetup is keyed by plan_id."""
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=ErrorEnvelope(
+            code="service_unavailable",
+            message="We could not confirm the result. Please try again shortly.",
+            retry_supported=True,
+        ).model_dump(),
+    )
+
+
+def _create_failure(result: CreateMeetupResult) -> HTTPException:
+    reason = result.reason
+    if result.outcome is not CreateMeetupOutcome.REJECTED:
+        return _service_unavailable()
+    assert reason is not None
+    if reason is CreateMeetupReason.INACCESSIBLE:
+        return _raise_for_mutation_failure(
+            MutationOutcome.REJECTED, MutationReason.INACCESSIBLE, private_resource=False
+        )
+    if reason in _CREATE_INVALID:
+        return HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=ErrorEnvelope(code=reason.value, message=_CREATE_INVALID[reason]).model_dump(),
+        )
+    body = ErrorEnvelope(code=reason.value, message=_CREATE_CONFLICTS[reason])
+    if reason is CreateMeetupReason.SIMILAR_MEETUP_EXISTS:
+        assert result.plan is not None
+        body = SimilarMeetupErrorEnvelope(**body.model_dump(), plan_id=result.plan.plan_id)
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=body.model_dump())
+
+
 def create_slice_app(
     *,
     service: MeetupParticipationService | None = None,
+    creation_service: MeetupCreationService | None = None,
     access_boundary: AccessBoundary | None = None,
     catalog: FixtureCatalog | None = None,
     dev_fixture_router: APIRouter | None = None,
@@ -355,6 +415,11 @@ def create_slice_app(
                 ).model_dump(),
             )
         return service
+
+    def _require_creation() -> MeetupCreationService:
+        if creation_service is None:
+            raise _service_unavailable()
+        return creation_service
 
     @app.get("/healthz", response_model=HealthResponse)
     def healthz() -> HealthResponse:
@@ -828,6 +893,63 @@ def create_slice_app(
             cancelled_at=res.cancelled_at,
             plan_version=res.plan_version,
             updated_at=res.updated_at,
+        )
+
+    @app.post(
+        "/slice/v1/organizer/meetups",
+        status_code=status.HTTP_201_CREATED,
+        response_model=MeetupSummaryPayload,
+        responses={
+            200: {"model": MeetupSummaryPayload, "description": "Retry of a saved meetup"},
+            401: {"model": ErrorEnvelope},
+            403: {"model": ErrorEnvelope},
+            409: {"model": ErrorEnvelope | SimilarMeetupErrorEnvelope},
+            422: {"model": ErrorEnvelope},
+            503: {"model": ErrorEnvelope},
+        },
+    )
+    def create_meetup(
+        payload: CreateMeetupRequest,
+        response: Response,
+        actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        creation: Annotated[MeetupCreationService, Depends(_require_creation)],
+        svc: Annotated[MeetupParticipationService, Depends(_require_service)],
+    ) -> MeetupSummaryPayload:
+        result = creation.create_meetup(
+            actor_id=actor.actor_id,
+            require_active_account=actor.account_backed,
+            **payload.model_dump(),
+        )
+        if result.outcome not in (CreateMeetupOutcome.CREATED, CreateMeetupOutcome.REPLAYED):
+            raise _create_failure(result)
+        # Read back after commit, so a retry shows the meetup as it is now.
+        read = svc.get_meetup_detail_for_actor(plan_id=payload.plan_id, actor_id=actor.actor_id)
+        if read.meetup is None:
+            raise _service_unavailable()
+        if result.outcome is CreateMeetupOutcome.REPLAYED:
+            response.status_code = status.HTTP_200_OK
+        return _to_meetup_payload(read.meetup, resolved_catalog, auth_service)
+
+    @app.get(
+        "/slice/v1/catalog",
+        response_model=CatalogResponse,
+        responses={
+            401: {"model": ErrorEnvelope},
+            403: {"model": ErrorEnvelope},
+            503: {"model": ErrorEnvelope},
+        },
+    )
+    def list_catalog(
+        _actor: Annotated[AuthenticatedActor, Depends(_require_eligible)],
+        creation: Annotated[MeetupCreationService, Depends(_require_creation)],
+    ) -> CatalogResponse:
+        rows = creation.read_catalog()
+        if rows is None:
+            raise _service_unavailable()
+        movies, theatres = rows
+        return CatalogResponse(
+            movies=[CatalogMovie(movie_id=i, title=t) for i, t in movies],
+            theatres=[CatalogTheatre(theatre_id=i, name=n, timezone=z) for i, n, z in theatres],
         )
 
     if include_auth_routes or auth_service is not None:

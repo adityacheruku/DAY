@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
+import uuid
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
+
+from day_backend.application.models import MAX_IDENTIFIER_LENGTH, require_identifier
 
 
 class HealthResponse(BaseModel):
@@ -152,3 +155,58 @@ class CancelPlanResponse(BaseModel):
     cancelled_at: datetime
     plan_version: int
     updated_at: datetime
+
+
+class SimilarMeetupErrorEnvelope(ErrorEnvelope):
+    """409 similar_meetup_exists: names the organizer's own existing meetup."""
+
+    plan_id: str
+
+
+class CreateMeetupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plan_id: StrictStr = Field(json_schema_extra={"format": "uuid"})
+    movie_id: StrictStr = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
+    theatre_id: StrictStr = Field(min_length=1, max_length=MAX_IDENTIFIER_LENGTH)
+    starts_at: StrictStr
+    # Any, so every bad value reaches the service and returns invalid_capacity.
+    capacity: Any = Field(json_schema_extra={"type": "integer", "minimum": 1, "maximum": 10})
+    confirm_similar: StrictBool = False
+
+    @field_validator("plan_id")
+    @classmethod
+    def _canonical_uuid(cls, value: str) -> str:
+        if str(uuid.UUID(value)) != value:
+            raise ValueError("plan_id must be a canonical UUID")
+        return value
+
+    @field_validator("movie_id", "theatre_id")
+    @classmethod
+    def _storable_identifier(cls, value: str) -> str:
+        value.encode("utf-8")  # lone surrogates cannot be stored
+        if "\x00" in value:
+            raise ValueError("NUL is not allowed")
+        return require_identifier(value)
+
+
+class CatalogMovie(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    movie_id: str
+    title: str
+
+
+class CatalogTheatre(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    theatre_id: str
+    name: str
+    timezone: str
+
+
+class CatalogResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    movies: list[CatalogMovie]
+    theatres: list[CatalogTheatre]
