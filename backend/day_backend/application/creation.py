@@ -88,8 +88,18 @@ class CreationTransaction(Protocol):
         """Insert at version 1; return None if ``plan_id`` is already taken."""
 
 
+# (movie_id, title) and (theatre_id, name, timezone) rows, active only, sorted by name.
+ActiveCatalog = tuple[tuple[tuple[str, str], ...], tuple[tuple[str, str, str], ...]]
+
+
+class CatalogReadTransaction(Protocol):
+    def list_active_catalog(self) -> ActiveCatalog: ...
+
+
 class CreationUnitOfWork(Protocol):
     def write_transaction(self) -> AbstractContextManager[CreationTransaction]: ...
+
+    def read_transaction(self) -> AbstractContextManager[CatalogReadTransaction]: ...
 
 
 def _rejected(reason: CreateMeetupReason, plan: StoredPlan | None = None) -> CreateMeetupResult:
@@ -110,6 +120,14 @@ class MeetupCreationService:
     def __init__(self, uow: CreationUnitOfWork, *, policy: CreationPolicy = CreationPolicy()) -> None:
         self._uow = uow
         self._policy = policy
+
+    def read_catalog(self) -> ActiveCatalog | None:
+        """None when storage is unavailable."""
+        try:
+            with self._uow.read_transaction() as tx:
+                return tx.list_active_catalog()
+        except PersistenceError:
+            return None
 
     def create_meetup(
         self,

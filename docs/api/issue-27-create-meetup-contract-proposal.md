@@ -1,7 +1,7 @@
 # Proposal: create-meetup API contract (issue #27)
 
-**Status: APPROVED by the user on 12 Dec 2026. Implementation started (PR 1 of 3: rules and service).**
-Docs only. The frozen `docs/api/openapi.yaml` and `docs/api/b01-connected-slice-openapi.yaml` are not touched. If approved, the slice OpenAPI gets one new path in the implementation PR, with a contract test.
+**Status: APPROVED by the user on 12 Dec 2026. Implemented in PRs 1 to 3; corrected after review the same day.**
+The frozen `docs/api/openapi.yaml` and `docs/api/b01-connected-slice-openapi.yaml` are not touched. If approved, the slice OpenAPI gets one new path in the implementation PR, with a contract test.
 
 Builds on: B01 rules (B01-1, B01-5, B01-6), ADR 0003 (lock order), ADR 0005 (time), ADR 0006 (retries), tables `catalog_movies` and `catalog_theatres` (migration 0008), the existing eligibility gate (`require_eligible_actor`).
 
@@ -47,7 +47,7 @@ POST /slice/v1/organizer/meetups
 
 | Code | When | Body |
 | --- | --- | --- |
-| 201 | New meetup created | `MeetupSummaryPayload` (version 1, `approved_count` 0, `my_request` null) |
+| 201 | New meetup created | `MeetupSummaryPayload`, read after saving (normally version 1, `approved_count` 0, `my_request` null) |
 | 200 | Same `plan_id`, same organizer, movie, theatre and `starts_at` (a retry) | Same payload, read fresh |
 | 401 | No or bad session | `authentication_required` |
 | 403 | Account not eligible | Existing gate codes unchanged: `profile_incomplete`, `mobile_verification_required`, `age_restricted`, `verification_uncertain`, `backup_required`, and so on |
@@ -57,7 +57,15 @@ POST /slice/v1/organizer/meetups
 | 422 | Bad input | `invalid_capacity`, `invalid_starts_at` (includes impossible dates), `unknown_catalog_entry`, `starts_at_offset_mismatch`, `starts_too_soon`, `starts_too_far` |
 | 503 | Database unavailable or commit result uncertain | `service_unavailable`. The app retries with the **same** `plan_id`, so a lost reply cannot create two meetups. |
 
-All errors use the existing `ErrorEnvelope`.
+Also possible: 422 `validation_error` (wrong shape, unknown field, bad id), 403 `inaccessible` (account
+restricted or deleted during the request) and 503 `authentication_unavailable`.
+
+Errors use the existing `ErrorEnvelope`; `similar_meetup_exists` adds one field, `plan_id`, which is always
+the caller's own meetup. `plan_id_conflict` does reveal that an id is taken; ids are random UUIDs and
+eligible accounts can already list meetups.
+
+The duplicate warning is a client promise, not a server check: the app sends `confirm_similar=true` only
+after showing the warning.
 
 ### Catalog list (PR 3)
 
@@ -76,7 +84,7 @@ Active rows only, sorted by name. The create screen needs the ids, and the theat
 3. **Catalog.** `movie_id` and `theatre_id` must each be an active catalog row. The app cannot invent a movie or a venue. The pairing makes no claim that the theatre shows the film.
 4. **Fixed after posting** (B01-5). Movie, theatre and start time cannot be changed. To change them, cancel and create again. Capacity edit and cancel stay as they are today.
 5. **No ticket or showtime promise.** Response and copy say the organizer entered the time. Nothing here says the showing is real or booked.
-6. **Retry safety.** See D1. Android requirement (#28): save `plan_id` and the request body on the device **before** sending, and keep them until a definite answer (201, 200 or a 4xx). After a lost reply or app restart, resend exactly that saved request. If the organizer wants a different capacity, resend first, then use the capacity route.
+6. **Retry safety.** See D1. Android requirement (#28): save `plan_id` and the request body on the device **before** sending, and keep them until a definite answer: 201, 200, 409 `plan_id_conflict` or `organizer_limit_reached`, or 422. Keep them on 401, 403, 503 and timeouts (the meetup may already be saved): sign in again as the same account and resend. On `similar_meetup_exists`, resend the same `plan_id` with `confirm_similar`. After a lost reply or app restart, resend exactly that saved request. If the organizer wants a different capacity, resend first, then use the capacity route.
 7. **Private data.** The response shows organizer name and age only, same as today.
 
 ## 3. Database and lock order
