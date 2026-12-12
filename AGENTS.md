@@ -18,6 +18,30 @@ Follow the [review and handoff standard](docs/agents/review-handoff-standard.md)
 - Require distinct independent read-only review of actual code and executed evidence; high-risk domain work includes architecture/invariant review. Return corrections to the owner and verify closure.
 - Authorization is batched, not tied to PR count. Within approved bounds perform routine corrections without intermediate human approvals. Escalate unresolved requirements, sensitive decisions, scope changes or unresolvable blockers only.
 
+## Local checks before pushing
+
+Hosted CI is off, so checks run locally, chosen by impact. If a change fits two rows, use the stricter one.
+
+| What changed | Before pushing | Who runs it |
+|---|---|---|
+| Docs, comments, wording | Nothing | - |
+| Backend code | Backend tests | Agent |
+| Database, migrations, sign-in, personal data, API contract | Backend and PostgreSQL tests | Agent |
+| Android UI text or styling | Nothing; build before merging | User |
+| Android logic, sign-in or build files | Build, lint and unit tests | User |
+| Android screen flow | The above and a look on the emulator | User |
+| Dependencies, or before a pilot release | Everything | Both |
+
+- Backend tests, from `backend/`: `uv run --locked --group quality python -m pytest -W error tests foundation_tests`
+- PostgreSQL tests, from `backend/`, against a disposable database: `uv run --locked --group postgres python -m pytest -W error integration_tests`
+- Android, from `android/`: `.\gradlew.bat :app:assembleDebug :app:lintDebug :app:testDebugUnitTest`
+- Agents do not run Android build or emulator commands; they give the user the commands.
+- Each PR states what ran and what did not. A skipped hosted check is not a pass. A high-impact Android PR is not merged before the user's build result is in it.
+
+## Worktree cleanup
+
+Remove a worktree once its work is finished: PR merged or closed, and no uncommitted or untracked files. Otherwise keep it.
+
 ## Active contract and records
 
 TASK_SPEC is the concise active execution contract: approved scope, assumptions, checks, owners, blockers and recovery state. Use one completion/measurement section there; concise worker messages replace repeated worker reports. Existing role/approval/governance documents remain references, not extra routine reporting obligations.
