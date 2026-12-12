@@ -3,7 +3,7 @@
 **Status: APPROVED by the user on 12 Dec 2026. Implementation started (PR 1 of 3: rules and service).**
 Docs only. The frozen `docs/api/openapi.yaml` and `docs/api/b01-connected-slice-openapi.yaml` are not touched. If approved, the slice OpenAPI gets one new path in the implementation PR, with a contract test.
 
-Builds on: B01 rules (B01-1, B01-5, B01-6), ADR 0003 (lock order), ADR 0005 (time), ADR 0006 (retries), table `catalog_meetups` (migration 0006), the existing eligibility gate (`require_eligible_actor`).
+Builds on: B01 rules (B01-1, B01-5, B01-6), ADR 0003 (lock order), ADR 0005 (time), ADR 0006 (retries), tables `catalog_movies` and `catalog_theatres` (migration 0008), the existing eligibility gate (`require_eligible_actor`).
 
 ## 1. The route
 
@@ -18,8 +18,8 @@ Same prefix style as the other organizer routes. Success returns the existing `M
 | Field | Type | Rule |
 | --- | --- | --- |
 | `plan_id` | string, UUID | Chosen by the app. Also the retry key (see decision D1). |
-| `movie_id` | string | Must exist in `catalog_meetups` together with `theatre_id`. |
-| `theatre_id` | string | Same. |
+| `movie_id` | string | An active row in `catalog_movies`. |
+| `theatre_id` | string | An active row in `catalog_theatres`. |
 | `starts_at` | string, RFC 3339 with explicit offset (`Z` or `+05:30`) | The offset must be the theatre's own offset at that moment (India: `+05:30`; `Z` is refused there). Stored as UTC. |
 | `capacity` | integer, 1 to 10 | Guests, not counting the organizer (B01-1). Booleans and floats rejected. |
 | `confirm_similar` | boolean, optional, default false | Set true only after the app showed the "you already have a similar meetup" warning (D6). |
@@ -59,11 +59,21 @@ POST /slice/v1/organizer/meetups
 
 All errors use the existing `ErrorEnvelope`.
 
+### Catalog list (PR 3)
+
+```
+GET /slice/v1/catalog        (Bearer session, same eligibility gate)
+200 {"movies":   [{"movie_id", "title"}],
+     "theatres": [{"theatre_id", "name", "timezone"}]}
+```
+
+Active rows only, sorted by name. The create screen needs the ids, and the theatre timezone to send the right offset.
+
 ## 2. Behavior rules
 
 1. **Eligibility** is the same gate as joining: signed in, full session, verified state `eligible`. While phone verification is off (pilot), that means Google sign-in plus name and age done. Browse-only accounts get 403 `profile_incomplete`. No new "organizer role" is added for the pilot (decision D4).
 2. **Time.** The instant must be at least the minimum lead (D2) after database `clock_timestamp()` and no later than the maximum horizon (D2). The check uses the database clock, read after the account lock, same as the join path.
-3. **Catalog.** The pair (`movie_id`, `theatre_id`) must be a row in `catalog_meetups`. No row, no meetup. The app cannot invent a movie or a venue. This also means nothing can be shown as "Unavailable" for a new plan.
+3. **Catalog.** `movie_id` and `theatre_id` must each be an active catalog row. The app cannot invent a movie or a venue. The pairing makes no claim that the theatre shows the film.
 4. **Fixed after posting** (B01-5). Movie, theatre and start time cannot be changed. To change them, cancel and create again. Capacity edit and cancel stay as they are today.
 5. **No ticket or showtime promise.** Response and copy say the organizer entered the time. Nothing here says the showing is real or booked.
 6. **Retry safety.** See D1. Android requirement (#28): save `plan_id` and the request body on the device **before** sending, and keep them until a definite answer (201, 200 or a 4xx). After a lost reply or app restart, resend exactly that saved request. If the organizer wants a different capacity, resend first, then use the capacity route.
@@ -96,7 +106,7 @@ Why this order:
 
 Nothing in this order changes the B01 join/approve/cancel lock order.
 
-Migration impact (D3, decided dynamic): one additive migration 0008 adds `theatre_timezone` (IANA name, default `Asia/Kolkata`) to `catalog_meetups`. The server reads it per catalog row and validates it with the standard timezone database. It does not touch `plans`, `join_requests` or accounts. Additive only.
+Migration impact (D3): additive migration 0008 creates `catalog_movies` and `catalog_theatres` (each theatre has an IANA `timezone`, default `Asia/Kolkata`) and copies any rows from `catalog_meetups`, which is left in place. It does not touch `plans`, `join_requests` or accounts.
 
 ## 4. Decisions
 
@@ -149,7 +159,8 @@ Required to merge: the limit and duplicate-warning tests must run concurrently o
 - unknown commit result is reported as uncertain
 - plan read back works through the existing list, detail and join paths
 
-**PR 3: HTTP route + OpenAPI**
+**PR 3: HTTP routes + OpenAPI**
+- catalog list: active rows only, eligibility gate, contract match
 - every status in the table above, strict body, unknown field 422, missing or wrong auth 401
 - each eligibility code from the existing gate returns 403 and creates nothing
 - contract test: new path matches the FastAPI schema; frozen openapi byte hash unchanged
@@ -157,7 +168,7 @@ Required to merge: the limit and duplicate-warning tests must run concurrently o
 
 ## Before pilot use
 
-A row in `catalog_meetups` does not prove the source is suitable. The route can be built and tested with test rows, but organizers must not use it until #30 is approved (C1 to C5) and the real rows are reviewed.
+A catalog row does not prove the source is suitable. The route can be built and tested with test rows, but organizers must not use it until the catalog owner is named and has checked the real rows (#30).
 
 ## 6. Not in this issue
 

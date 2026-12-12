@@ -1,4 +1,4 @@
-"""Issue #26: reviewed catalog table (migration 0006) and DbCatalog against real PostgreSQL."""
+"""Reviewed catalog tables (migration 0008) and DbCatalog against real PostgreSQL."""
 
 from __future__ import annotations
 
@@ -18,53 +18,45 @@ def migrated(postgres_server):
     return postgres_server
 
 
-def _insert(conn, movie_id: str, theatre_id: str, title: str, venue: str) -> None:
+def _movie(conn, movie_id: str, title: str) -> None:
     with conn.transaction():
-        conn.execute(
-            "INSERT INTO catalog_meetups (movie_id, theatre_id, title, venue) VALUES (%s, %s, %s, %s)",
-            (movie_id, theatre_id, title, venue),
-        )
+        conn.execute("INSERT INTO catalog_movies (movie_id, title) VALUES (%s, %s)", (movie_id, title))
 
 
-def test_catalog_adapter_reads_rows_and_marks_unknown_unavailable(migrated) -> None:
+def _theatre(conn, theatre_id: str, name: str) -> None:
+    with conn.transaction():
+        conn.execute("INSERT INTO catalog_theatres (theatre_id, name) VALUES (%s, %s)", (theatre_id, name))
+
+
+def test_catalog_reads_names_and_keeps_them_after_archiving(migrated) -> None:
     tag = uuid.uuid4().hex[:8]
     with migrated.connect() as conn:
-        _insert(conn, f"m-{tag}", f"t-{tag}", "Reviewed Film", "Reviewed Hall")
-    try:
-        catalog = DbCatalog(migrated.connect)
-        shown = catalog.resolve_meetup(f"m-{tag}", f"t-{tag}")
-        assert (shown.title, shown.venue) == ("Reviewed Film", "Reviewed Hall")
-        assert catalog.resolve_meetup("nope", "nope").title == "Unavailable"
-    finally:
-        with migrated.connect() as conn:
-            with conn.transaction():
-                conn.execute("DELETE FROM catalog_meetups WHERE movie_id = %s", (f"m-{tag}",))
+        _movie(conn, f"m-{tag}", "Reviewed Film")
+        _theatre(conn, f"t-{tag}", "Reviewed Hall")
+        with conn.transaction():
+            conn.execute("UPDATE catalog_movies SET active = false WHERE movie_id = %s", (f"m-{tag}",))
+            conn.execute("UPDATE catalog_theatres SET active = false WHERE theatre_id = %s", (f"t-{tag}",))
+    catalog = DbCatalog(migrated.connect)
+    shown = catalog.resolve_meetup(f"m-{tag}", f"t-{tag}")
+    assert (shown.title, shown.venue) == ("Reviewed Film", "Reviewed Hall")
+    assert catalog.resolve_meetup("nope", "nope").title == "Unavailable"
 
 
+@pytest.mark.parametrize("add", [_movie, _theatre])
 @pytest.mark.parametrize(
-    ("movie_id", "theatre_id", "title", "venue"),
-    [
-        ("m", "t", "", "V"),
-        ("m", "t", "T", "  "),
-        ("m", "t", "x" * 201, "V"),
-        (" m", "t", "T", "V"),
-        ("m", "t ", "T", "V"),
-        ("", "t", "T", "V"),
-    ],
+    ("key", "name"),
+    [("ok", ""), ("ok", "  "), ("ok", "x" * 201), (" k", "N"), ("k ", "N"), ("", "N")],
 )
-def test_table_rejects_bad_rows(migrated, movie_id: str, theatre_id: str, title: str, venue: str) -> None:
+def test_tables_reject_bad_rows(migrated, add, key: str, name: str) -> None:
     with migrated.connect() as conn:
         with pytest.raises(psycopg.errors.CheckViolation):
-            _insert(conn, movie_id, theatre_id, title, venue)
+            add(conn, key, name)
 
 
-def test_table_rejects_duplicate_refs(migrated) -> None:
-    tag = uuid.uuid4().hex[:8]
+@pytest.mark.parametrize("add", [_movie, _theatre])
+def test_tables_reject_repeated_ids(migrated, add) -> None:
+    key = f"k-{uuid.uuid4().hex[:8]}"
     with migrated.connect() as conn:
-        _insert(conn, f"m-{tag}", "t", "A", "V")
-        try:
-            with pytest.raises(psycopg.errors.UniqueViolation):
-                _insert(conn, f"m-{tag}", "t", "B", "V")
-        finally:
-            with conn.transaction():
-                conn.execute("DELETE FROM catalog_meetups WHERE movie_id = %s", (f"m-{tag}",))
+        add(conn, key, "A")
+        with pytest.raises(psycopg.errors.UniqueViolation):
+            add(conn, key, "B")

@@ -17,10 +17,10 @@ from tests.test_production import BASE_ENV
 DSN = BASE_ENV["DAY_DATABASE_URL"]
 
 class _Cursor:
-    def __init__(self, rows: list[tuple[str, str, str, str]]) -> None:
+    def __init__(self, rows: list[tuple[str, str]]) -> None:
         self._rows = rows
 
-    def fetchall(self) -> list[tuple[str, str, str, str]]:
+    def fetchall(self) -> list[tuple[str, str]]:
         return self._rows
 
 
@@ -30,7 +30,8 @@ class _Conn:
 
     def execute(self, sql: str, *_a: object) -> _Cursor:
         self._owner.sql.append(sql)
-        return _Cursor(self._owner.rows)
+        table = self._owner.movies if "catalog_movies" in sql else self._owner.theatres
+        return _Cursor(table)
 
     def close(self) -> None:
         self._owner.closed += 1
@@ -39,8 +40,9 @@ class _Conn:
 class _Source:
     """Fake database: counts connections, can fail, records SQL."""
 
-    def __init__(self, rows: list[tuple[str, str, str, str]] | None = None) -> None:
-        self.rows = rows if rows is not None else [("m-1", "t-1", "Reviewed Film", "Reviewed Hall")]
+    def __init__(self) -> None:
+        self.movies = [("m-1", "Reviewed Film")]
+        self.theatres = [("t-1", "Reviewed Hall")]
         self.connects = 0
         self.closed = 0
         self.fail = False
@@ -85,6 +87,11 @@ def test_unknown_meetup_is_marked_unavailable_not_invented() -> None:
     assert (shown.title, shown.venue) == ("Unavailable", "Unavailable")
 
 
+def test_known_movie_at_unknown_theatre_shows_only_what_is_known() -> None:
+    shown = DbCatalog(_Source().connect).resolve_meetup("m-1", "nowhere")
+    assert (shown.title, shown.venue) == ("Reviewed Film", "Unavailable")
+
+
 def test_catalog_reads_are_cached_then_refreshed() -> None:
     source, clock = _Source(), _Clock()
     catalog = DbCatalog(source.connect, ttl_seconds=30, clock=clock)
@@ -114,7 +121,8 @@ def test_catalog_without_data_and_without_database_says_unavailable() -> None:
 def test_catalog_read_is_bounded() -> None:
     source = _Source()
     DbCatalog(source.connect).resolve_meetup("m-1", "t-1")
-    assert "LIMIT" in source.sql[0].upper()
+    assert len(source.sql) == 2
+    assert all("LIMIT" in sql.upper() for sql in source.sql)
 
 
 # --- environment -> app ------------------------------------------------------------------

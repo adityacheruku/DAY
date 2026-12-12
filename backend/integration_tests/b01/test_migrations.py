@@ -104,6 +104,7 @@ def test_apply_reapply_and_detect_changed_migration(
             "0005_auth_nonce_cleanup.sql",
             "0006_catalog_meetups.sql",
             "0007_google_first_profile.sql",
+            "0008_catalog_theatres_movies.sql",
         )
         assert first.skipped_versions == ()
 
@@ -119,6 +120,7 @@ def test_apply_reapply_and_detect_changed_migration(
             "0005_auth_nonce_cleanup.sql",
             "0006_catalog_meetups.sql",
             "0007_google_first_profile.sql",
+            "0008_catalog_theatres_movies.sql",
         )
 
         # Verify created tables and unique constraints exist on fresh connection.
@@ -159,6 +161,7 @@ def test_apply_reapply_and_detect_changed_migration(
                 "0005_auth_nonce_cleanup.sql",
                 "0006_catalog_meetups.sql",
                 "0007_google_first_profile.sql",
+                "0008_catalog_theatres_movies.sql",
             )
             assert upg_res.skipped_versions == (
                 "0001_b01_plans_and_requests.sql",
@@ -174,3 +177,59 @@ def test_apply_reapply_and_detect_changed_migration(
         with _connect_isolated(postgres_server, db_name, monkeypatch) as conn:
             with pytest.raises(MigrationChecksumMismatchError):
                 apply_migrations(conn, migrations_dir=mig_dir)
+
+
+def test_0008_copies_existing_catalog_rows_into_the_two_tables(
+    postgres_server, tmp_path: Path, monkeypatch
+) -> None:
+    mig_dir = tmp_path / "before_0008"
+    mig_dir.mkdir()
+    for path in sorted(DEFAULT_MIGRATIONS_DIR.glob("000[1-7]_*.sql")):
+        shutil.copy2(path, mig_dir / path.name)
+    with _isolated_empty_database(postgres_server) as db_name:
+        with _connect_isolated(postgres_server, db_name, monkeypatch) as conn:
+            apply_migrations(conn, migrations_dir=mig_dir)
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO catalog_meetups (movie_id, theatre_id, title, venue) VALUES "
+                    "('m1', 't1', 'Film', 'Hall'), ('m1', 't2', 'Film', 'Other'), ('m2', 't1', 'Next', 'Hall')"
+                )
+        with _connect_isolated(postgres_server, db_name, monkeypatch) as conn:
+            apply_migrations(conn)
+            with conn.transaction():
+                movies = conn.execute("SELECT movie_id, title, active FROM catalog_movies ORDER BY 1").fetchall()
+                theatres = conn.execute(
+                    "SELECT theatre_id, name, timezone FROM catalog_theatres ORDER BY 1"
+                ).fetchall()
+                old = conn.execute("SELECT COUNT(*) FROM catalog_meetups").fetchone()[0]
+    assert movies == [("m1", "Film", True), ("m2", "Next", True)]
+    assert theatres == [("t1", "Hall", "Asia/Kolkata"), ("t2", "Other", "Asia/Kolkata")]
+    assert old == 3
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        "('m1', 't1', 'Film (Telugu)', 'Hall'), ('m1', 't2', 'Film (Hindi)', 'Other')",
+        "('m1', 't1', 'Film', 'Hall'), ('m2', 't1', 'Next', 'Hall Screen 2')",
+    ],
+)
+def test_0008_stops_when_one_id_has_two_names(
+    postgres_server, tmp_path: Path, monkeypatch, rows: str
+) -> None:
+    mig_dir = tmp_path / "before_0008"
+    mig_dir.mkdir()
+    for path in sorted(DEFAULT_MIGRATIONS_DIR.glob("000[1-7]_*.sql")):
+        shutil.copy2(path, mig_dir / path.name)
+    with _isolated_empty_database(postgres_server) as db_name:
+        with _connect_isolated(postgres_server, db_name, monkeypatch) as conn:
+            apply_migrations(conn, migrations_dir=mig_dir)
+            with conn.transaction():
+                conn.execute(
+                    f"INSERT INTO catalog_meetups (movie_id, theatre_id, title, venue) VALUES {rows}"
+                )
+        with _connect_isolated(postgres_server, db_name, monkeypatch) as conn:
+            with pytest.raises(psycopg.errors.RaiseException, match="two different names"):
+                apply_migrations(conn)
+        with _connect_isolated(postgres_server, db_name, monkeypatch) as conn, conn.transaction():
+            assert conn.execute("SELECT to_regclass('public.catalog_movies')").fetchone() == (None,)
