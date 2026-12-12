@@ -156,6 +156,8 @@ def test_retry_shows_the_meetup_as_it_is_now() -> None:
         ({"capacity": None}, "invalid_capacity"),
         ({"starts_at": "2030-02-31T19:30:00+05:30"}, "invalid_starts_at"),
         ({"starts_at": "2030-06-03T19:30:00"}, "invalid_starts_at"),
+        ({"starts_at": "2030-06-03T19:30:00+04:90"}, "invalid_starts_at"),
+        ({"starts_at": "2030-06-03T19:30:00+05:60"}, "invalid_starts_at"),
         ({"movie_id": "nope"}, "unknown_catalog_entry"),
         ({"starts_at": "2030-06-03T14:00:00Z"}, "starts_at_offset_mismatch"),
         ({"starts_at": "2030-06-01T17:45:00+05:30"}, "starts_too_soon"),
